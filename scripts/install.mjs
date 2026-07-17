@@ -4,7 +4,8 @@ import { resolve } from "node:path";
 
 const PLUGIN = "siyuan-columns-nav";
 const root = resolve(import.meta.dirname, "..");
-const dataDir = process.env.SIYUAN_DATA_DIR || resolve(homedir(), "SiYuan/data");
+const dataCandidates = [resolve(homedir(), "siyuan/data"), resolve(homedir(), "SiYuan/data")];
+const dataDir = process.env.SIYUAN_DATA_DIR || dataCandidates.find(existsSync) || dataCandidates[0];
 const backupRoot = resolve(homedir(), `AI-Space/.tmp/${PLUGIN}/install-backups`);
 const target = resolve(dataDir, `plugins/${PLUGIN}`);
 

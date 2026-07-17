@@ -111,6 +111,7 @@
 .cnav-sections {
   flex: 1;
   overflow-y: auto;
+  overflow-anchor: none;
   min-height: 0;
 }
 

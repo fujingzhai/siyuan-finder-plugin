@@ -1,0 +1,73 @@
+declare module "siyuan" {
+  export interface App {}
+
+  export interface IWebSocketData {
+    cmd?: string;
+    callback?: string;
+    data?: unknown;
+    msg: string;
+    code: number;
+    sid?: string;
+    context?: unknown;
+  }
+
+  export class EventBus {
+    on(type: "ws-main", listener: (event: CustomEvent<IWebSocketData>) => unknown): void;
+    off(type: "ws-main", listener: (event: CustomEvent<IWebSocketData>) => unknown): void;
+  }
+
+  export class Plugin {
+    app: App;
+    name: string;
+    eventBus: EventBus;
+    addIcons(svg: string): void;
+    addTab(options: {
+      type: string;
+      init(this: { element: HTMLElement }): void;
+      destroy(this: { element: HTMLElement }): void;
+    }): void;
+    addTopBar(options: {
+      icon: string;
+      title: string;
+      position: "left" | "right";
+      callback: () => void;
+    }): HTMLElement;
+    addCommand(options: { langKey: string; hotkey: string; callback: () => void }): void;
+    loadData(storageName: string): Promise<unknown>;
+    saveData(storageName: string, content: unknown): Promise<IWebSocketData>;
+  }
+
+  export class Menu {
+    addItem(options: { icon?: string; label: string; click: () => void }): void;
+    addSeparator(): void;
+    open(options: { x: number; y: number; isLeft?: boolean }): void;
+  }
+
+  export class Dialog {
+    element: HTMLElement;
+    constructor(options: {
+      title: string;
+      width: string;
+      content: string;
+      destroyCallback?: () => void;
+    });
+    destroy(): void;
+  }
+
+  export function confirm(title: string, text: string, confirmCallback: () => void): void;
+  export function showMessage(
+    text: string,
+    timeout?: number,
+    type?: "info" | "error"
+  ): void;
+  export function fetchPost(
+    url: string,
+    data: Record<string, unknown>,
+    callback: (response: IWebSocketData) => void
+  ): void;
+  export function openTab(options: {
+    app: App;
+    doc?: { id: string };
+    custom?: { icon: string; title: string; id: string };
+  }): void;
+}

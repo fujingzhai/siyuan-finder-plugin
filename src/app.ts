@@ -6,6 +6,7 @@ import type { DocItem, NotebookInfo, SortBy } from "./types";
 import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, SORT_LABELS } from "./types";
 import { escapeHTML, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
+import { calculateScrollTarget, moveIdToEnd, validateDocTitle } from "./helpers";
 
 /** 一个文档列（或第二栏分区）的父级上下文 */
 interface ColumnCtx {
@@ -42,6 +43,8 @@ export class ColumnsNavApp {
   private dragging: { item: DocItem; fromKey: string } | null = null;
   private destroyed = false;
   private loadSeq = 0;
+  private selectionSeq = 0;
+  private scrollRaf = 0;
   private refreshing = false;
 
   constructor(root: HTMLElement, opts: { app: App; store: Store }) {
@@ -58,6 +61,8 @@ export class ColumnsNavApp {
 
   destroy(): void {
     this.destroyed = true;
+    this.selectionSeq += 1;
+    window.cancelAnimationFrame(this.scrollRaf);
     this.root.innerHTML = "";
   }
 
@@ -77,6 +82,8 @@ export class ColumnsNavApp {
 
   private async fullRefresh(): Promise<void> {
     const seq = ++this.loadSeq;
+    // 正在读取子文档时若发生全量刷新，让旧请求失效，避免旧结果覆盖新界面。
+    this.selectionSeq += 1;
     try {
       this.notebooks = await api.lsNotebooks();
       if (seq !== this.loadSeq || this.destroyed) return;
@@ -147,7 +154,7 @@ export class ColumnsNavApp {
 
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
       const st = scrollTops.get(el.dataset.scrollKey!);
-      if (st) el.scrollTop = st;
+      if (st !== undefined) el.scrollTop = st;
     });
     columns.scrollLeft = scrollLeft;
     if (this.childLists.length && columns.scrollWidth > columns.clientWidth + scrollLeft) {
@@ -451,50 +458,48 @@ export class ColumnsNavApp {
     const scroller = this.root.querySelector<HTMLElement>(".cnav-sections");
     const section = this.root.querySelector<HTMLElement>(`.cnav-section[data-nb="${id}"]`);
     if (scroller && section) {
-      // scrollIntoView 的 smooth 在思源的 Electron/内核环境不可靠，自己用 rAF 做动画
-      const target = Math.max(0, Math.min(
-        section.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop,
-        scroller.scrollHeight - scroller.clientHeight
-      ));
-      this.animateScroll(scroller, target, 240);
+      // Electron 中 smooth scroll 会被滚动锚定或 ws 刷新打断；同步定位最可靠。
+      // 同时在下一帧重算一次，覆盖字体/图标刚完成布局时产生的少量偏差。
+      window.cancelAnimationFrame(this.scrollRaf);
+      const applyScroll = () => {
+        const target = calculateScrollTarget({
+          sectionTop: section.getBoundingClientRect().top,
+          scrollerTop: scroller.getBoundingClientRect().top,
+          currentScrollTop: scroller.scrollTop,
+          scrollHeight: scroller.scrollHeight,
+          clientHeight: scroller.clientHeight
+        });
+        scroller.scrollTop = target;
+      };
+      applyScroll();
+      this.scrollRaf = window.requestAnimationFrame(applyScroll);
       const header = section.querySelector(".cnav-header--section");
       header?.classList.add("cnav-header--flash");
       window.setTimeout(() => header?.classList.remove("cnav-header--flash"), 1200);
     }
   }
 
-  private animateScroll(el: HTMLElement, to: number, duration: number): void {
-    const from = el.scrollTop;
-    if (Math.abs(to - from) < 2) {
-      el.scrollTop = to;
-      return;
-    }
-    const start = performance.now();
-    const step = (now: number) => {
-      const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      el.scrollTop = from + (to - from) * eased;
-      if (t < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }
-
   private async selectItem(level: number, item: DocItem, expandOnly: boolean): Promise<void> {
+    const seq = ++this.selectionSeq;
     this.chain = [...this.chain.slice(0, level), item];
     this.childLists = this.childLists.slice(0, level);
     this.activeNotebook = item.box;
     this.store.setLastNotebook(item.box);
-    if (item.subFileCount > 0) {
-      try {
-        const children = await api.listDocs(item.box, item.path);
-        this.childLists.push(children);
-      } catch (err) {
-        showMessage(`读取子文档失败：${(err as Error).message}`, 6000, "error");
-      }
-    }
+    // 先反馈选中状态并打开文档，不让子文档接口的耗时拖慢点击响应。
     this.render();
     if (!expandOnly && this.store.data.settings.clickOpensDoc) {
       api.openDoc(this.app, item.id);
+    }
+    if (item.subFileCount > 0) {
+      try {
+        const children = await api.listDocs(item.box, item.path);
+        if (seq !== this.selectionSeq || this.destroyed) return;
+        this.childLists.push(children);
+      } catch (err) {
+        if (seq !== this.selectionSeq || this.destroyed) return;
+        showMessage(`读取子文档失败：${(err as Error).message}`, 6000, "error");
+      }
+      this.render();
     }
   }
 
@@ -582,6 +587,11 @@ export class ColumnsNavApp {
       "", "文档标题"
     );
     if (!title) return;
+    const titleError = validateDocTitle(title);
+    if (titleError) {
+      showMessage(titleError, 5000, "error");
+      return;
+    }
     try {
       const parentHPath = ctx.parentDoc ? await api.getHPathByID(ctx.parentDoc.id) : "";
       const id = await api.createDocWithMd(ctx.box, `${parentHPath}/${title}`);
@@ -598,6 +608,11 @@ export class ColumnsNavApp {
   private async renameDoc(ctx: ColumnCtx, item: DocItem): Promise<void> {
     const title = await textPrompt("重命名", item.title);
     if (!title || title === item.title) return;
+    const titleError = validateDocTitle(title);
+    if (titleError) {
+      showMessage(titleError, 5000, "error");
+      return;
+    }
     try {
       await api.renameDocByID(item.id, title);
       await this.fullRefresh();
@@ -688,7 +703,12 @@ export class ColumnsNavApp {
   /** 移入某父级（列头/分区头/空白/条目中部/笔记本），跨父级时需确认。 */
   private async dropInto(src: DocItem, dest: ColumnCtx, position: string[] | null): Promise<void> {
     const sameParent = this.parentKeyOfPath(src) === dest.key;
-    if (sameParent) return;
+    if (sameParent) {
+      const displayed = sortItems(this.itemsOf(dest), this.store.sortPref(dest.key)).map((d) => d.id);
+      this.store.setManualOrder(dest.key, position ?? moveIdToEnd(displayed, src.id));
+      this.render();
+      return;
+    }
     confirm("移动文档", `将「${escapeHTML(src.title)}」移动到「${escapeHTML(dest.title)}」下？`, () => {
       void (async () => {
         try {

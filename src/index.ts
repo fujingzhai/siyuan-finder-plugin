@@ -1,5 +1,7 @@
 import { Plugin, openTab } from "siyuan";
+import type { IWebSocketData } from "siyuan";
 import { ColumnsNavApp } from "./app";
+import { shouldRefreshForWs } from "./helpers";
 import { Store } from "./store";
 import "./style.css";
 
@@ -15,7 +17,8 @@ export default class ColumnsNavPlugin extends Plugin {
   private apps = new Set<ColumnsNavApp>();
   private refreshDebounce = 0;
 
-  private scheduleRefresh = (): void => {
+  private scheduleRefresh = (event: CustomEvent<IWebSocketData>): void => {
+    if (!this.apps.size || !shouldRefreshForWs(event.detail?.cmd)) return;
     window.clearTimeout(this.refreshDebounce);
     this.refreshDebounce = window.setTimeout(() => {
       this.apps.forEach((app) => app.refreshSoft());
@@ -61,6 +64,7 @@ export default class ColumnsNavPlugin extends Plugin {
   onunload(): void {
     this.eventBus.off("ws-main", this.scheduleRefresh);
     window.clearTimeout(this.refreshDebounce);
+    void this.store?.flush();
     this.apps.clear();
   }
 

@@ -15,6 +15,7 @@ const DEFAULT_DATA: StoreData = {
 export class Store {
   data: StoreData = structuredClone(DEFAULT_DATA);
   private saveTimer = 0;
+  private dirty = false;
 
   constructor(private plugin: Plugin) {}
 
@@ -31,10 +32,28 @@ export class Store {
 
   /** 防抖落盘，避免拖拽排序时频繁写文件。 */
   save(): void {
+    this.dirty = true;
     window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
-      void this.plugin.saveData(DATA_FILE, this.data);
+      void this.persist();
     }, 300);
+  }
+
+  /** 插件关闭时立即落盘，避免最后一次操作停在 300ms 防抖窗口内。 */
+  async flush(): Promise<void> {
+    window.clearTimeout(this.saveTimer);
+    await this.persist();
+  }
+
+  private async persist(): Promise<void> {
+    if (!this.dirty) return;
+    const snapshot = structuredClone(this.data);
+    this.dirty = false;
+    try {
+      await this.plugin.saveData(DATA_FILE, snapshot);
+    } catch {
+      this.dirty = true;
+    }
   }
 
   updateSettings(patch: Partial<Settings>): void {

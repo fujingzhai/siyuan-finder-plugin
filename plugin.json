@@ -2,7 +2,7 @@
   "name": "siyuan-handscroll",
   "author": "游夏",
   "url": "https://github.com/fujingzhai/siyuan-handscroll",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "3.6.0",
   "backends": [
     "windows",

@@ -58,6 +58,9 @@ export interface StoreData {
 /** 笔记本栏排序偏好的 key */
 export const NOTEBOOKS_KEY = "__notebooks__";
 
+/** 第二栏（全部一级笔记）整栏排序依据的 key；自定义手动顺序仍按各笔记本分别存 */
+export const ROOT_DOCS_KEY = "__root_docs__";
+
 /** 笔记本栏可用的排序方式（lsNotebooks 无时间字段） */
 export const NOTEBOOK_SORTS: Array<{ by: SortBy; label: string }> = [
   { by: "doctree", label: "默认顺序" },

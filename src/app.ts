@@ -2,8 +2,8 @@ import { App, Menu, Protyle, confirm } from "siyuan";
 import { showMessage } from "siyuan";
 import * as api from "./api";
 import type { Store } from "./store";
-import type { DocItem, NotebookInfo, SortBy } from "./types";
-import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, SORT_LABELS } from "./types";
+import type { DocItem, NotebookInfo, SortBy, SortPref } from "./types";
+import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_LABELS } from "./types";
 import { escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
 import { moveIdToEnd, validateDocTitle } from "./helpers";
@@ -264,7 +264,7 @@ export class HandscrollApp {
     let row = 1;
     for (const [notebookIndex, nb] of sortedNotebooks.entries()) {
       const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
-      const items = sortItems(this.rootLists.get(nb.id) || [], this.store.sortPref(nb.id));
+      const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
       const span = Math.max(1, items.length);
 
       const notebookCell = this.buildNotebookCell(ctx, nb, items.length);
@@ -390,7 +390,7 @@ export class HandscrollApp {
     return footer;
   }
 
-  /** 第二栏底部：当前定位笔记本的一级笔记排序 + 在其根部新建文档。 */
+  /** 第二栏底部：整栏统一的一级笔记排序 + 在当前定位笔记本根部新建文档。 */
   private buildRootDocsFooter(): HTMLElement {
     const footer = document.createElement("div");
     footer.className = "zj-footer zj-root-footer--docs";
@@ -400,10 +400,9 @@ export class HandscrollApp {
       footer.innerHTML = `<span class="zj-footer-hint">—</span>`;
       return footer;
     }
-    const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
-    const pref = this.store.sortPref(ctx.key);
+    const pref = this.store.sortPref(ROOT_DOCS_KEY);
     footer.innerHTML = `
-      <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="「${escapeHTML(nb.name)}」一级笔记排序（点击左栏笔记本可切换作用对象）">
+      <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="本栏排序（对全部笔记本的一级笔记统一生效）">
         <svg><use xlink:href="#iconSort"></use></svg><span>${SORT_LABELS[pref.by]}</span>
       </button>
       <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档">
@@ -411,13 +410,50 @@ export class HandscrollApp {
       </button>`;
     footer.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
       e.stopPropagation();
-      this.openSortMenu(ctx, e.currentTarget as HTMLElement);
+      const menu = new Menu();
+      for (const by of SORT_ORDER) {
+        menu.addItem({
+          icon: pref.by === by ? "iconSelect" : undefined,
+          label: SORT_LABELS[by],
+          click: () => this.applyRootDocsSort(by)
+        });
+      }
+      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      menu.open({ x: rect.left, y: rect.top, isLeft: false });
     });
     footer.querySelector("[data-role=add]")!.addEventListener("click", (e) => {
       e.stopPropagation();
-      void this.createDocIn(ctx);
+      void this.createDocIn({ key: nb.id, box: nb.id, parentDoc: null, title: nb.name });
     });
     return footer;
+  }
+
+  /**
+   * 第二栏的排序依据整栏统一（存 ROOT_DOCS_KEY），组内的自定义手动顺序仍按笔记本分别存。
+   * 根组的有效排序偏好 = 整栏依据 + 本组手动顺序。
+   */
+  private prefFor(ctx: ColumnCtx): SortPref {
+    if (!ctx.parentDoc) {
+      return {
+        by: this.store.sortPref(ROOT_DOCS_KEY).by,
+        manual: this.store.sortPref(ctx.key).manual
+      };
+    }
+    return this.store.sortPref(ctx.key);
+  }
+
+  /** 切换第二栏整栏排序；切自定义时为每个还没有手动顺序的组以当前显示顺序打底。 */
+  private applyRootDocsSort(by: SortBy): void {
+    if (by === "custom") {
+      for (const nb of this.shownNotebooks()) {
+        if ((this.store.sortPref(nb.id).manual || []).length) continue;
+        const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
+        const displayed = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx)).map((d) => d.id);
+        this.store.setManualOrder(nb.id, displayed);
+      }
+    }
+    this.store.setSortBy(ROOT_DOCS_KEY, by);
+    this.render();
   }
 
   private buildChildColumn(level: number): HTMLElement {
@@ -651,17 +687,6 @@ export class HandscrollApp {
       click: () => void this.createNotebookPrompt()
     });
     menu.addSeparator();
-    const pref = this.store.sortPref(ctx.key);
-    menu.addItem({
-      icon: "iconSort",
-      label: "一级笔记排序",
-      submenu: SORT_ORDER.map((by) => ({
-        icon: pref.by === by ? "iconSelect" : undefined,
-        label: SORT_LABELS[by],
-        click: () => this.applySort(ctx, by)
-      }))
-    });
-    menu.addSeparator();
     menu.addItem({
       icon: "iconEdit",
       label: "重命名",
@@ -731,9 +756,8 @@ export class HandscrollApp {
     try {
       const parentHPath = ctx.parentDoc ? await api.getHPathByID(ctx.parentDoc.id) : "";
       const id = await api.createDocWithMd(ctx.box, `${parentHPath}/${title}`);
-      const pref = this.store.sortPref(ctx.key);
-      if (pref.by === "custom") {
-        this.store.setManualOrder(ctx.key, [...(pref.manual || []), id]);
+      if (this.prefFor(ctx).by === "custom") {
+        this.store.setManualOrder(ctx.key, [...(this.store.sortPref(ctx.key).manual || []), id]);
       }
       await this.fullRefresh();
     } catch (err) {
@@ -1072,12 +1096,20 @@ export class HandscrollApp {
     });
   }
 
+  /** 写入手动顺序；根组落位时同步把整栏排序切到自定义，保证拖完立即可见。 */
+  private commitManualOrder(ctx: ColumnCtx, order: string[]): void {
+    this.store.setManualOrder(ctx.key, order);
+    if (!ctx.parentDoc && this.store.sortPref(ROOT_DOCS_KEY).by !== "custom") {
+      this.store.setSortBy(ROOT_DOCS_KEY, "custom");
+    }
+  }
+
   /** 移入某父级（列表空白/条目中部/笔记本），跨父级时需确认。 */
   private async dropInto(src: DocItem, dest: ColumnCtx, position: string[] | null): Promise<void> {
     const sameParent = this.parentKeyOfPath(src) === dest.key;
     if (sameParent) {
-      const displayed = sortItems(this.itemsOf(dest), this.store.sortPref(dest.key)).map((d) => d.id);
-      this.store.setManualOrder(dest.key, position ?? moveIdToEnd(displayed, src.id));
+      const displayed = sortItems(this.itemsOf(dest), this.prefFor(dest)).map((d) => d.id);
+      this.commitManualOrder(dest, position ?? moveIdToEnd(displayed, src.id));
       this.render();
       return;
     }
@@ -1089,7 +1121,7 @@ export class HandscrollApp {
           } else {
             await api.moveDocsToNotebookRoot([src.path], dest.box);
           }
-          if (position) this.store.setManualOrder(dest.key, position);
+          if (position) this.commitManualOrder(dest, position);
           await this.fullRefresh();
         } catch (err) {
           showMessage(`移动失败：${(err as Error).message}`, 6000, "error");
@@ -1102,7 +1134,7 @@ export class HandscrollApp {
   private async dropBeside(
     src: DocItem, fromKey: string, ctx: ColumnCtx, target: DocItem, zone: "before" | "after"
   ): Promise<void> {
-    const displayed = sortItems(this.itemsOf(ctx), this.store.sortPref(ctx.key)).map((d) => d.id);
+    const displayed = sortItems(this.itemsOf(ctx), this.prefFor(ctx)).map((d) => d.id);
     const rest = displayed.filter((id) => id !== src.id);
     let idx = rest.indexOf(target.id);
     if (idx < 0) idx = rest.length - 1;
@@ -1110,7 +1142,7 @@ export class HandscrollApp {
     rest.splice(idx, 0, src.id);
 
     if (fromKey === ctx.key) {
-      this.store.setManualOrder(ctx.key, rest);
+      this.commitManualOrder(ctx, rest);
       this.render();
     } else {
       await this.dropInto(src, ctx, rest);

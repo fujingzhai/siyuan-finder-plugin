@@ -1,0 +1,77 @@
+export interface NotebookInfo {
+  id: string;
+  name: string;
+  icon: string;
+  sort: number;
+  closed: boolean;
+}
+
+/** 一条文档（来自 /api/filetree/listDocsByPath 的 files 项） */
+export interface DocItem {
+  id: string;
+  title: string;
+  icon: string;
+  /** 存储路径，如 /20230101xxx/20230202yyy.sy，天然包含祖先 id 链 */
+  path: string;
+  /** 所属笔记本 id */
+  box: string;
+  ctime: number;
+  mtime: number;
+  subFileCount: number;
+  /** 在思源文档树原生顺序中的下标 */
+  nativeIndex: number;
+}
+
+export type SortBy =
+  | "doctree"
+  | "nameAsc"
+  | "nameDesc"
+  | "updatedDesc"
+  | "updatedAsc"
+  | "createdDesc"
+  | "createdAsc"
+  | "custom";
+
+export interface SortPref {
+  by: SortBy;
+  /** custom 模式下的手动顺序（文档 id 列表） */
+  manual?: string[];
+}
+
+export interface Settings {
+  /** 面板显示哪些笔记本；空数组 = 显示全部打开的笔记本 */
+  notebooks: string[];
+  /** 单击文档时是否同时在编辑器中打开（关闭后双击打开） */
+  clickOpensDoc: boolean;
+}
+
+export interface StoreData {
+  settings: Settings;
+  /** key = 笔记本 id（第一层）、父文档 id（更深层）或 NOTEBOOKS_KEY（笔记本栏） */
+  sortPrefs: Record<string, SortPref>;
+  /** 面板运行状态（上次选中的笔记本等） */
+  state: {
+    lastNotebook?: string;
+  };
+}
+
+/** 笔记本栏排序偏好的 key */
+export const NOTEBOOKS_KEY = "__notebooks__";
+
+/** 笔记本栏可用的排序方式（lsNotebooks 无时间字段，只有默认顺序与名称） */
+export const NOTEBOOK_SORTS: Array<{ by: string; label: string }> = [
+  { by: "doctree", label: "默认顺序" },
+  { by: "nameAsc", label: "名称 A→Z" },
+  { by: "nameDesc", label: "名称 Z→A" }
+];
+
+export const SORT_LABELS: Record<SortBy, string> = {
+  doctree: "跟随文档树",
+  nameAsc: "名称 A→Z",
+  nameDesc: "名称 Z→A",
+  updatedDesc: "更新时间 新→旧",
+  updatedAsc: "更新时间 旧→新",
+  createdDesc: "创建时间 新→旧",
+  createdAsc: "创建时间 旧→新",
+  custom: "自定义（拖拽排序）"
+};

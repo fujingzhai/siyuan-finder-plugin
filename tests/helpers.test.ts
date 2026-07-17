@@ -1,28 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  calculateScrollTarget,
   moveIdToEnd,
   shouldRefreshForWs,
   validateDocTitle
 } from "../src/helpers.ts";
-
-test("scroll target is clamped to the scrollable range", () => {
-  assert.equal(calculateScrollTarget({
-    sectionTop: 560,
-    scrollerTop: 0,
-    currentScrollTop: 0,
-    scrollHeight: 821,
-    clientHeight: 625
-  }), 196);
-  assert.equal(calculateScrollTarget({
-    sectionTop: -20,
-    scrollerTop: 0,
-    currentScrollTop: 0,
-    scrollHeight: 821,
-    clientHeight: 625
-  }), 0);
-});
 
 test("plugin state saves do not trigger a document refresh", () => {
   assert.equal(shouldRefreshForWs("savePetalData"), false);

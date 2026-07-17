@@ -1,16 +1,3 @@
-/** 计算滚动容器应到达的位置，并限制在合法范围内。 */
-export function calculateScrollTarget(input: {
-  sectionTop: number;
-  scrollerTop: number;
-  currentScrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-}): number {
-  const raw = input.sectionTop - input.scrollerTop + input.currentScrollTop;
-  const max = Math.max(0, input.scrollHeight - input.clientHeight);
-  return Math.max(0, Math.min(raw, max));
-}
-
 /** 插件自身保存状态不应反过来触发文档列表全量刷新。 */
 export function shouldRefreshForWs(cmd?: string): boolean {
   return cmd !== "savePetalData";

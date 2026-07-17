@@ -103,26 +103,8 @@
   width: 220px;
 }
 
-.cnav-col--sections {
+.cnav-col--roots {
   width: 280px;
-}
-
-/* 第二栏滚动容器：各笔记本分区常驻堆叠 */
-.cnav-sections {
-  flex: 1;
-  overflow-y: auto;
-  overflow-anchor: none;
-  min-height: 0;
-}
-
-.cnav-section {
-  display: flex;
-  flex-direction: column;
-}
-
-.cnav-section .cnav-list {
-  flex: none;
-  overflow-y: visible;
 }
 
 /* ===== 列头（按钮全部常驻渲染，杜绝布局抖动） ===== */
@@ -153,49 +135,6 @@
   font-weight: 400;
   font-size: 11px;
   color: var(--b3-theme-on-surface-light);
-}
-
-/* 分区头：吸顶 + 常驻小按钮 */
-.cnav-header--section {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-}
-
-.cnav-hbtn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--b3-border-radius);
-  cursor: pointer;
-  color: var(--b3-theme-on-surface-light);
-  flex-shrink: 0;
-}
-
-.cnav-hbtn:hover {
-  background: var(--b3-list-hover);
-  color: var(--b3-theme-on-surface);
-}
-
-.cnav-hbtn--on {
-  color: var(--b3-theme-primary);
-}
-
-.cnav-hbtn svg {
-  width: 12px;
-  height: 12px;
-  fill: currentColor;
-}
-
-@keyframes cnav-flash {
-  0%, 60% { background: var(--b3-theme-primary-lightest); }
-  100% { background: var(--b3-theme-surface); }
-}
-
-.cnav-header--flash {
-  animation: cnav-flash 1.2s ease-out;
 }
 
 /* ===== 列表 ===== */

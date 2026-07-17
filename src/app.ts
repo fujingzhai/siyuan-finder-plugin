@@ -6,7 +6,7 @@ import type { DocItem, NotebookInfo, SortBy } from "./types";
 import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, SORT_LABELS } from "./types";
 import { escapeHTML, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
-import { calculateScrollTarget, moveIdToEnd, validateDocTitle } from "./helpers";
+import { moveIdToEnd, validateDocTitle } from "./helpers";
 
 /** 一个文档列（或第二栏分区）的父级上下文 */
 interface ColumnCtx {
@@ -22,18 +22,15 @@ const SORT_ORDER: SortBy[] = [
   "doctree", "nameAsc", "nameDesc", "updatedDesc", "updatedAsc", "createdDesc", "createdAsc", "custom"
 ];
 
-/** 第二栏（分区栏）滚动位置的保存 key */
-const SECTIONS_SCROLL_KEY = "__sections__";
-
 export class ColumnsNavApp {
   private app: App;
   private store: Store;
   private root: HTMLElement;
 
   private notebooks: NotebookInfo[] = [];
-  /** 第二栏：每个笔记本的第一层文档，常驻加载 */
+  /** 每个笔记本的第一层文档；第二栏只显示当前笔记本对应的一份 */
   private rootLists = new Map<string, DocItem[]>();
-  /** 第一栏高亮的笔记本（跟随浏览上下文或定位点击） */
+  /** 第一栏选中的笔记本，也是第二栏的固定父级 */
   private activeNotebook: string | null = null;
   /** 文档选中链：chain[0] 是第二栏选中的文档 */
   private chain: DocItem[] = [];
@@ -44,7 +41,6 @@ export class ColumnsNavApp {
   private destroyed = false;
   private loadSeq = 0;
   private selectionSeq = 0;
-  private scrollRaf = 0;
   private refreshing = false;
 
   constructor(root: HTMLElement, opts: { app: App; store: Store }) {
@@ -62,7 +58,6 @@ export class ColumnsNavApp {
   destroy(): void {
     this.destroyed = true;
     this.selectionSeq += 1;
-    window.cancelAnimationFrame(this.scrollRaf);
     this.root.innerHTML = "";
   }
 
@@ -101,13 +96,16 @@ export class ColumnsNavApp {
           : (shown[0]?.id ?? null);
       }
 
+      // 选中链必须属于当前笔记本；切换笔记本后从第二栏重新开始。
+      const previousChain = this.chain[0]?.box === this.activeNotebook ? this.chain : [];
+
       // 重新解析文档选中链：某级消失则从该级截断
       const newChain: DocItem[] = [];
       const newChildLists: DocItem[][] = [];
-      for (let i = 0; i < this.chain.length; i++) {
-        const prevSel = this.chain[i];
+      for (let i = 0; i < previousChain.length; i++) {
+        const prevSel = previousChain[i];
         const pool = i === 0
-          ? (this.rootLists.get(prevSel.box) || [])
+          ? (this.activeNotebook ? this.rootLists.get(this.activeNotebook) || [] : [])
           : newChildLists[i - 1];
         const hit = pool.find((d) => d.id === prevSel.id);
         if (!hit) break;
@@ -146,7 +144,7 @@ export class ColumnsNavApp {
     const columns = document.createElement("div");
     columns.className = "cnav-columns";
     columns.appendChild(this.buildNotebookColumn());
-    columns.appendChild(this.buildSectionsColumn());
+    columns.appendChild(this.buildRootColumn());
     for (let i = 0; i < this.childLists.length; i++) {
       columns.appendChild(this.buildChildColumn(i));
     }
@@ -168,10 +166,10 @@ export class ColumnsNavApp {
 
     const crumbs = document.createElement("div");
     crumbs.className = "cnav-crumbs";
-    if (this.chain.length) {
-      const nb = this.notebooks.find((n) => n.id === this.chain[0].box);
-      const parts: string[] = [];
-      if (nb) parts.push(escapeHTML(nb.name));
+    const nb = this.notebooks.find((n) => n.id === this.activeNotebook);
+    const parts: string[] = [];
+    if (nb) parts.push(escapeHTML(nb.name));
+    if (parts.length) {
       this.chain.forEach((d) => parts.push(escapeHTML(d.title)));
       crumbs.innerHTML = parts.join(`<span class="cnav-crumb-sep">›</span>`);
     } else {
@@ -207,7 +205,7 @@ export class ColumnsNavApp {
     return bar;
   }
 
-  /** 第一栏：笔记本列表，点击定位第二栏对应分区。 */
+  /** 第一栏：笔记本列表；点击后第二栏切换为该笔记本的第一层笔记。 */
   private buildNotebookColumn(): HTMLElement {
     const col = document.createElement("div");
     col.className = "cnav-col cnav-col--notebooks";
@@ -278,55 +276,36 @@ export class ColumnsNavApp {
     return footer;
   }
 
-  /** 第二栏：所有显示笔记本的第一层文档，按笔记本分区常驻展开。 */
-  private buildSectionsColumn(): HTMLElement {
+  /** 第二栏：只显示当前笔记本的第一层笔记，并与第一栏一起始终保留。 */
+  private buildRootColumn(): HTMLElement {
     const col = document.createElement("div");
-    col.className = "cnav-col cnav-col--sections";
-    const shown = this.shownNotebooks();
-    const pref = this.store.sortPref(NOTEBOOKS_KEY);
+    col.className = "cnav-col cnav-col--roots";
+    const nb = this.notebooks.find((item) => item.id === this.activeNotebook);
+    const items = nb ? this.rootLists.get(nb.id) || [] : [];
 
-    const scroller = document.createElement("div");
-    scroller.className = "cnav-sections";
-    scroller.dataset.scrollKey = SECTIONS_SCROLL_KEY;
-    if (!shown.length) {
-      scroller.innerHTML = `<div class="cnav-empty">没有可显示的笔记本</div>`;
-    }
-    for (const nb of sortNotebooks(shown, pref.by)) {
-      const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
-      const items = this.rootLists.get(nb.id) || [];
-      const section = document.createElement("div");
-      section.className = "cnav-section";
-      section.dataset.nb = nb.id;
-      section.appendChild(this.buildSectionHeader(ctx, nb, items.length));
-      section.appendChild(this.buildList(ctx, items, 0));
-      scroller.appendChild(section);
-    }
-    col.appendChild(scroller);
-    return col;
-  }
-
-  /** 分区头：笔记本名 + 计数 + 常驻的排序/新建小按钮（常驻渲染，不搞悬停出现）。 */
-  private buildSectionHeader(ctx: ColumnCtx, nb: NotebookInfo, count: number): HTMLElement {
     const header = document.createElement("div");
-    header.className = "cnav-header cnav-header--section";
-    const pref = this.store.sortPref(ctx.key);
+    header.className = "cnav-header";
     header.innerHTML = `
-      ${notebookIconHTML(nb)}
-      <span class="cnav-header-title" title="${escapeHTML(nb.name)}">${escapeHTML(nb.name)}</span>
-      <span class="cnav-header-count">${count}</span>
-      <span class="cnav-hbtn${pref.by === "doctree" ? "" : " cnav-hbtn--on"}" data-role="sort" title="本区排序：${SORT_LABELS[pref.by]}"><svg><use xlink:href="#iconSort"></use></svg></span>
-      <span class="cnav-hbtn" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档"><svg><use xlink:href="#iconAdd"></use></svg></span>`;
-    header.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
-      // 阻止冒泡：思源在 document 上有“点击菜单外即关闭菜单”的全局监听
-      e.stopPropagation();
-      this.openSortMenu(ctx, e.currentTarget as HTMLElement);
-    });
-    header.querySelector("[data-role=add]")!.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void this.createDocIn(ctx);
-    });
+      <span class="cnav-icon">📑</span>
+      <span class="cnav-header-title">一级笔记</span>
+      <span class="cnav-header-count">${items.length}</span>`;
+    col.appendChild(header);
+
+    if (!nb) {
+      const empty = document.createElement("div");
+      empty.className = "cnav-list";
+      empty.innerHTML = `<div class="cnav-empty">请先选择笔记本</div>`;
+      col.appendChild(empty);
+      return col;
+    }
+
+    const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
     this.bindDropTarget(header, ctx, null);
-    return header;
+    const list = this.buildList(ctx, items, 0);
+    list.dataset.scrollKey = `root:${nb.id}`;
+    col.appendChild(list);
+    col.appendChild(this.buildFooter(ctx));
+    return col;
   }
 
   private buildChildColumn(level: number): HTMLElement {
@@ -442,41 +421,15 @@ export class ColumnsNavApp {
 
   // ---------- 交互 ----------
 
-  /** 点击第一栏笔记本：定位（滚动）到第二栏对应分区并高亮。 */
+  /** 点击第一栏笔记本：把第二栏切换为该笔记本的第一层笔记。 */
   private locateNotebook(id: string): void {
+    if (id === this.activeNotebook) return;
+    this.selectionSeq += 1;
     this.activeNotebook = id;
+    this.chain = [];
+    this.childLists = [];
     this.store.setLastNotebook(id);
-    // 只更新第一栏高亮，不重建整个面板，避免打断第二栏滚动动画
-    this.root.querySelectorAll(".cnav-col--notebooks .cnav-item").forEach((el) => {
-      el.classList.remove("cnav-item--active");
-    });
-    const items = Array.from(this.root.querySelectorAll<HTMLElement>(".cnav-col--notebooks .cnav-item"));
-    const shown = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY).by);
-    const idx = shown.findIndex((nb) => nb.id === id);
-    if (idx >= 0 && items[idx]) items[idx].classList.add("cnav-item--active");
-
-    const scroller = this.root.querySelector<HTMLElement>(".cnav-sections");
-    const section = this.root.querySelector<HTMLElement>(`.cnav-section[data-nb="${id}"]`);
-    if (scroller && section) {
-      // Electron 中 smooth scroll 会被滚动锚定或 ws 刷新打断；同步定位最可靠。
-      // 同时在下一帧重算一次，覆盖字体/图标刚完成布局时产生的少量偏差。
-      window.cancelAnimationFrame(this.scrollRaf);
-      const applyScroll = () => {
-        const target = calculateScrollTarget({
-          sectionTop: section.getBoundingClientRect().top,
-          scrollerTop: scroller.getBoundingClientRect().top,
-          currentScrollTop: scroller.scrollTop,
-          scrollHeight: scroller.scrollHeight,
-          clientHeight: scroller.clientHeight
-        });
-        scroller.scrollTop = target;
-      };
-      applyScroll();
-      this.scrollRaf = window.requestAnimationFrame(applyScroll);
-      const header = section.querySelector(".cnav-header--section");
-      header?.classList.add("cnav-header--flash");
-      window.setTimeout(() => header?.classList.remove("cnav-header--flash"), 1200);
-    }
+    this.render();
   }
 
   private async selectItem(level: number, item: DocItem, expandOnly: boolean): Promise<void> {

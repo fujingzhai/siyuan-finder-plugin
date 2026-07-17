@@ -353,7 +353,7 @@ export class HandscrollApp {
     const footer = document.createElement("div");
     footer.className = "zj-footer zj-root-footer--notebooks";
     const pref = this.store.sortPref(NOTEBOOKS_KEY);
-    const label = NOTEBOOK_SORTS.find((s) => s.by === pref.by)?.label || "默认顺序";
+    const label = NOTEBOOK_SORTS.find((s) => s.by === pref.by)?.label || "跟随文档树";
     footer.innerHTML = `
       <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="笔记本排序">
         <svg><use xlink:href="#iconSort"></use></svg><span>${label}</span>

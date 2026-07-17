@@ -63,7 +63,7 @@ export const ROOT_DOCS_KEY = "__root_docs__";
 
 /** 笔记本栏可用的排序方式（lsNotebooks 无时间字段） */
 export const NOTEBOOK_SORTS: Array<{ by: SortBy; label: string }> = [
-  { by: "doctree", label: "默认顺序" },
+  { by: "doctree", label: "跟随文档树" },
   { by: "nameAsc", label: "名称 A→Z" },
   { by: "nameDesc", label: "名称 Z→A" },
   { by: "custom", label: "自定义（拖拽排序）" }

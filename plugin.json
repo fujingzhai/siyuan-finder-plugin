@@ -2,7 +2,7 @@
   "name": "siyuan-columns-nav",
   "author": "游夏",
   "url": "https://github.com/fujingzhai/siyuan-columns-nav",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "minAppVersion": "3.6.0",
   "backends": [
     "windows",
@@ -19,8 +19,8 @@
     "zh_CN": "分栏导航"
   },
   "description": {
-    "default": "A Finder-like navigation panel: persistent notebook and root-document columns, then progressive child columns with per-parent sorting.",
-    "zh_CN": "类 Finder 分栏导航面板：笔记本与一级笔记两栏固定显示，再向右逐级展开子文档；每层可独立排序并记忆。"
+    "default": "A Finder-like navigation panel: all notebooks and root documents stay visible in an aligned parent-child grid, followed by progressive child columns.",
+    "zh_CN": "类 Finder 分栏导航面板：全部笔记本与一级笔记在对齐的父子网格中常驻显示，再向右逐级展开子文档。"
   },
   "readme": {
     "default": "README.md",

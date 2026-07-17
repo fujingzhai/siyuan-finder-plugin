@@ -22,15 +22,17 @@ const SORT_ORDER: SortBy[] = [
   "doctree", "nameAsc", "nameDesc", "updatedDesc", "updatedAsc", "createdDesc", "createdAsc", "custom"
 ];
 
+const ROOT_GRID_SCROLL_KEY = "__root_grid__";
+
 export class ColumnsNavApp {
   private app: App;
   private store: Store;
   private root: HTMLElement;
 
   private notebooks: NotebookInfo[] = [];
-  /** 每个笔记本的第一层文档；第二栏只显示当前笔记本对应的一份 */
+  /** 每个笔记本的第一层文档；全部常驻在顶层网格的第二栏 */
   private rootLists = new Map<string, DocItem[]>();
-  /** 第一栏选中的笔记本，也是第二栏的固定父级 */
+  /** 当前定位的笔记本；只影响高亮，不控制第二栏内容是否出现 */
   private activeNotebook: string | null = null;
   /** 文档选中链：chain[0] 是第二栏选中的文档 */
   private chain: DocItem[] = [];
@@ -143,8 +145,7 @@ export class ColumnsNavApp {
 
     const columns = document.createElement("div");
     columns.className = "cnav-columns";
-    columns.appendChild(this.buildNotebookColumn());
-    columns.appendChild(this.buildRootColumn());
+    columns.appendChild(this.buildRootGrid());
     for (let i = 0; i < this.childLists.length; i++) {
       columns.appendChild(this.buildChildColumn(i));
     }
@@ -205,46 +206,102 @@ export class ColumnsNavApp {
     return bar;
   }
 
-  /** 第一栏：笔记本列表；点击后第二栏切换为该笔记本的第一层笔记。 */
-  private buildNotebookColumn(): HTMLElement {
-    const col = document.createElement("div");
-    col.className = "cnav-col cnav-col--notebooks";
+  /**
+   * 顶层固定父子网格：左栏笔记本单元格跨越其全部一级笔记，右栏逐条常驻显示一级笔记。
+   * 结构与岁时记的“季度跨三个月”一致，不需要点击父级后再加载子级。
+   */
+  private buildRootGrid(): HTMLElement {
+    const pair = document.createElement("div");
+    pair.className = "cnav-root-pair";
     const shown = this.shownNotebooks();
 
-    const header = document.createElement("div");
-    header.className = "cnav-header";
-    header.innerHTML = `
+    const notebookHeader = document.createElement("div");
+    notebookHeader.className = "cnav-header cnav-root-head cnav-root-head--notebooks";
+    notebookHeader.innerHTML = `
       <span class="cnav-icon">🗄️</span>
       <span class="cnav-header-title">笔记本</span>
       <span class="cnav-header-count">${shown.length}</span>`;
-    col.appendChild(header);
+    pair.appendChild(notebookHeader);
 
-    const list = document.createElement("div");
-    list.className = "cnav-list";
-    list.dataset.scrollKey = NOTEBOOKS_KEY;
+    // 右栏无需“一级笔记”之类的解释性标题，父子关系由网格对齐直接表达。
+    const rootHeader = document.createElement("div");
+    rootHeader.className = "cnav-header cnav-root-head cnav-root-head--docs";
+    rootHeader.setAttribute("aria-hidden", "true");
+    pair.appendChild(rootHeader);
+
+    const grid = document.createElement("div");
+    grid.className = "cnav-root-grid";
+    grid.dataset.scrollKey = ROOT_GRID_SCROLL_KEY;
+
+    const notebookPref = this.store.sortPref(NOTEBOOKS_KEY);
+    let row = 1;
+    for (const nb of sortNotebooks(shown, notebookPref.by)) {
+      const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
+      const items = sortItems(this.rootLists.get(nb.id) || [], this.store.sortPref(nb.id));
+      const span = Math.max(1, items.length);
+
+      const notebookCell = this.buildNotebookCell(ctx, nb, items.length);
+      notebookCell.style.gridRow = `${row} / span ${span}`;
+      notebookCell.style.gridColumn = "1";
+      grid.appendChild(notebookCell);
+
+      if (items.length) {
+        items.forEach((item, index) => {
+          const el = this.buildItem(ctx, item, 0);
+          el.classList.add("cnav-root-doc");
+          el.style.gridRow = String(row + index);
+          el.style.gridColumn = "2";
+          grid.appendChild(el);
+        });
+      } else {
+        const empty = document.createElement("div");
+        empty.className = "cnav-root-empty";
+        empty.textContent = "（空）";
+        empty.style.gridRow = String(row);
+        empty.style.gridColumn = "2";
+        this.bindDropTarget(empty, ctx, null);
+        grid.appendChild(empty);
+      }
+      row += span;
+    }
+
     if (!shown.length) {
-      list.innerHTML = `<div class="cnav-empty">没有可显示的笔记本，请在设置中勾选</div>`;
+      grid.innerHTML = `<div class="cnav-empty cnav-root-grid-empty">没有可显示的笔记本，请在设置中勾选</div>`;
     }
-    const pref = this.store.sortPref(NOTEBOOKS_KEY);
-    for (const nb of sortNotebooks(shown, pref.by)) {
-      list.appendChild(this.buildNotebookItem(nb));
-    }
-    col.appendChild(list);
-    col.appendChild(this.buildNotebookFooter());
-    return col;
+    pair.appendChild(grid);
+
+    const notebookFooter = this.buildNotebookFooter();
+    notebookFooter.classList.add("cnav-root-footer--notebooks");
+    pair.appendChild(notebookFooter);
+    const blankFooter = document.createElement("div");
+    blankFooter.className = "cnav-footer cnav-root-footer-blank";
+    blankFooter.setAttribute("aria-hidden", "true");
+    pair.appendChild(blankFooter);
+    return pair;
   }
 
-  private buildNotebookItem(nb: NotebookInfo): HTMLElement {
+  private buildNotebookCell(ctx: ColumnCtx, nb: NotebookInfo, count: number): HTMLElement {
     const el = document.createElement("div");
-    el.className = "cnav-item";
-    if (nb.id === this.activeNotebook) el.classList.add("cnav-item--active");
+    el.className = "cnav-parent-cell";
+    if (nb.id === this.activeNotebook) el.classList.add("cnav-parent-cell--active");
+    const pref = this.store.sortPref(ctx.key);
     el.innerHTML = `
       ${notebookIconHTML(nb)}
       <span class="cnav-item-title" title="${escapeHTML(nb.name)}">${escapeHTML(nb.name)}</span>
-      <span class="cnav-item-count">${(this.rootLists.get(nb.id) || []).length}</span>`;
+      <span class="cnav-item-count">${count}</span>
+      <span class="cnav-cell-btn${pref.by === "doctree" ? "" : " cnav-cell-btn--on"}" data-role="sort" title="本组排序：${SORT_LABELS[pref.by]}"><svg><use xlink:href="#iconSort"></use></svg></span>
+      <span class="cnav-cell-btn" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档"><svg><use xlink:href="#iconAdd"></use></svg></span>`;
     el.addEventListener("click", () => this.locateNotebook(nb.id));
+    el.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openSortMenu(ctx, e.currentTarget as HTMLElement);
+    });
+    el.querySelector("[data-role=add]")!.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void this.createDocIn(ctx);
+    });
     // 拖文档到笔记本上 = 移动到该笔记本根部
-    this.bindDropTarget(el, { key: nb.id, box: nb.id, parentDoc: null, title: nb.name }, null);
+    this.bindDropTarget(el, ctx, null);
     return el;
   }
 
@@ -274,38 +331,6 @@ export class ColumnsNavApp {
       menu.open({ x: rect.left, y: rect.top, isLeft: false });
     });
     return footer;
-  }
-
-  /** 第二栏：只显示当前笔记本的第一层笔记，并与第一栏一起始终保留。 */
-  private buildRootColumn(): HTMLElement {
-    const col = document.createElement("div");
-    col.className = "cnav-col cnav-col--roots";
-    const nb = this.notebooks.find((item) => item.id === this.activeNotebook);
-    const items = nb ? this.rootLists.get(nb.id) || [] : [];
-
-    const header = document.createElement("div");
-    header.className = "cnav-header";
-    header.innerHTML = `
-      <span class="cnav-icon">📑</span>
-      <span class="cnav-header-title">一级笔记</span>
-      <span class="cnav-header-count">${items.length}</span>`;
-    col.appendChild(header);
-
-    if (!nb) {
-      const empty = document.createElement("div");
-      empty.className = "cnav-list";
-      empty.innerHTML = `<div class="cnav-empty">请先选择笔记本</div>`;
-      col.appendChild(empty);
-      return col;
-    }
-
-    const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
-    this.bindDropTarget(header, ctx, null);
-    const list = this.buildList(ctx, items, 0);
-    list.dataset.scrollKey = `root:${nb.id}`;
-    col.appendChild(list);
-    col.appendChild(this.buildFooter(ctx));
-    return col;
   }
 
   private buildChildColumn(level: number): HTMLElement {
@@ -421,9 +446,8 @@ export class ColumnsNavApp {
 
   // ---------- 交互 ----------
 
-  /** 点击第一栏笔记本：把第二栏切换为该笔记本的第一层笔记。 */
+  /** 点击笔记本只定位父级并收起更深层列；第二栏的全部一级笔记始终不变。 */
   private locateNotebook(id: string): void {
-    if (id === this.activeNotebook) return;
     this.selectionSeq += 1;
     this.activeNotebook = id;
     this.chain = [];

@@ -24,6 +24,7 @@ declare module "siyuan" {
     addTab(options: {
       type: string;
       init(this: { element: HTMLElement }): void;
+      update?(this: { element: HTMLElement }): void;
       destroy(this: { element: HTMLElement }): void;
     }): void;
     addTopBar(options: {

@@ -32,13 +32,24 @@ export default class ColumnsNavPlugin extends Plugin {
     this.eventBus.on("ws-main", this.scheduleRefresh);
 
     const plugin = this;
+    const mountTab = (tab: { element: HTMLElement; cnavApp?: ColumnsNavApp }) => {
+      if (tab.cnavApp) {
+        plugin.apps.delete(tab.cnavApp);
+        tab.cnavApp.destroy();
+      }
+      const app = new ColumnsNavApp(tab.element, { app: plugin.app, store: plugin.store });
+      tab.cnavApp = app;
+      plugin.apps.add(app);
+      app.mount();
+    };
     this.addTab({
       type: TAB_TYPE,
       init() {
-        const app = new ColumnsNavApp(this.element as HTMLElement, { app: plugin.app, store: plugin.store });
-        (this as unknown as { cnavApp: ColumnsNavApp }).cnavApp = app;
-        plugin.apps.add(app);
-        app.mount();
+        mountTab(this as unknown as { element: HTMLElement; cnavApp?: ColumnsNavApp });
+      },
+      // 思源停用再启用插件时会保留已打开的自定义页签；主动重挂载，避免旧实例残留。
+      update() {
+        mountTab(this as unknown as { element: HTMLElement; cnavApp?: ColumnsNavApp });
       },
       destroy() {
         const app = (this as unknown as { cnavApp?: ColumnsNavApp }).cnavApp;

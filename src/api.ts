@@ -76,6 +76,68 @@ export async function moveDocsToNotebookRoot(fromPaths: string[], toNotebook: st
   await kernel("/api/filetree/moveDocs", { fromPaths, toNotebook, toPath: "/" });
 }
 
+// ---------- 笔记本管理 ----------
+
+export async function createNotebook(name: string): Promise<void> {
+  await kernel("/api/notebook/createNotebook", { name });
+}
+
+export async function renameNotebook(notebook: string, name: string): Promise<void> {
+  await kernel("/api/notebook/renameNotebook", { notebook, name });
+}
+
+/** 删除笔记本（不可轻易恢复，调用前必须二次确认）。 */
+export async function removeNotebook(notebook: string): Promise<void> {
+  await kernel("/api/notebook/removeNotebook", { notebook });
+}
+
+export async function closeNotebook(notebook: string): Promise<void> {
+  await kernel("/api/notebook/closeNotebook", { notebook });
+}
+
+// ---------- 预览面板 ----------
+
+export interface DocInfo {
+  name: string;
+  refCount: number;
+  subFileCount: number;
+  ial: Record<string, string>;
+}
+
+export async function getDocInfo(id: string): Promise<DocInfo> {
+  return kernel<DocInfo>("/api/block/getDocInfo", { id });
+}
+
+interface RawBacklink {
+  id: string;
+  name: string;
+  hPath: string;
+}
+
+export interface BacklinkSummary {
+  docs: Array<{ id: string; name: string; hPath: string }>;
+  linkRefsCount: number;
+  mentionsCount: number;
+}
+
+/** 反向链接（按引用它的文档聚合）。 */
+export async function getBacklinks(id: string): Promise<BacklinkSummary> {
+  const data = await kernel<{
+    backlinks: RawBacklink[] | null;
+    linkRefsCount: number;
+    mentionsCount: number;
+  }>("/api/ref/getBacklink2", { id, sort: "3", mSort: "3", k: "", mk: "" });
+  return {
+    docs: (data.backlinks || []).map((b) => ({
+      id: b.id,
+      name: b.name || b.hPath || "未命名",
+      hPath: b.hPath || ""
+    })),
+    linkRefsCount: data.linkRefsCount || 0,
+    mentionsCount: data.mentionsCount || 0
+  };
+}
+
 export function openDoc(app: App, id: string): void {
   openTab({ app, doc: { id } });
 }

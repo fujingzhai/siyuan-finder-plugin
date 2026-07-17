@@ -38,10 +38,37 @@ declare module "siyuan" {
     saveData(storageName: string, content: unknown): Promise<IWebSocketData>;
   }
 
+  export interface IMenuItemOption {
+    icon?: string;
+    label: string;
+    click?: () => void;
+    submenu?: IMenuItemOption[];
+  }
+
   export class Menu {
-    addItem(options: { icon?: string; label: string; click: () => void }): void;
+    addItem(options: IMenuItemOption): void;
     addSeparator(): void;
     open(options: { x: number; y: number; isLeft?: boolean }): void;
+  }
+
+  export interface IProtyleOptions {
+    blockId: string;
+    action?: string[];
+    mode?: "wysiwyg" | "preview";
+    render?: {
+      background?: boolean;
+      title?: boolean;
+      gutter?: boolean;
+      scroll?: boolean;
+      breadcrumb?: boolean;
+      breadcrumbDocName?: boolean;
+    };
+  }
+
+  export class Protyle {
+    protyle: { disabled: boolean };
+    constructor(app: App, element: HTMLElement, options?: IProtyleOptions);
+    destroy(): void;
   }
 
   export class Dialog {

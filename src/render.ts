@@ -24,34 +24,56 @@ function emojiFromCode(code: string): string {
  * 2. 路径（自定义图片 "assets/xx.png"、动态图标 "api/icon/getDynamicIcon?..."）
  * 3. 直接存的字符
  */
-function iconRender(icon: string, fallback: string): string {
+function iconRender(icon: string, fallback: string, cls: string): string {
   if (icon) {
     if (EMOJI_CODE.test(icon)) {
       const emoji = emojiFromCode(icon);
-      if (emoji) return `<span class="cnav-icon">${emoji}</span>`;
+      if (emoji) return `<span class="${cls}">${emoji}</span>`;
     }
     if (icon.includes("/") || icon.includes(".")) {
-      return `<img class="cnav-icon cnav-icon--img" src="/${escapeHTML(icon.replace(/^\//, ""))}">`;
+      return `<img class="${cls} zj-icon--img" src="/${escapeHTML(icon.replace(/^\//, ""))}">`;
     }
-    return `<span class="cnav-icon">${escapeHTML(icon)}</span>`;
+    return `<span class="${cls}">${escapeHTML(icon)}</span>`;
   }
-  return `<span class="cnav-icon">${fallback}</span>`;
+  return `<span class="${cls}">${fallback}</span>`;
 }
 
-export function iconHTML(item: DocItem): string {
-  return iconRender(item.icon, item.subFileCount > 0 ? "📁" : "📄");
+export function iconHTML(item: DocItem, cls = "zj-icon"): string {
+  return iconRender(item.icon, item.subFileCount > 0 ? "📁" : "📄", cls);
 }
 
-export function notebookIconHTML(nb: NotebookInfo): string {
-  return iconRender(nb.icon, "🗃️");
+export function notebookIconHTML(nb: NotebookInfo, cls = "zj-icon"): string {
+  return iconRender(nb.icon, "🗃️", cls);
 }
 
-/** 笔记本排序：默认跟随思源顺序，或按名称升降序。 */
-export function sortNotebooks(list: NotebookInfo[], by: string): NotebookInfo[] {
+/** 秒级时间戳 → "2026/07/17 18:52"；无值给空串。 */
+export function fmtTime(sec: number): string {
+  if (!sec) return "";
+  const d = new Date(sec * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 笔记本排序：默认顺序 / 名称 / 自定义拖拽。 */
+export function sortNotebooks(list: NotebookInfo[], pref: SortPref): NotebookInfo[] {
   const copy = [...list];
-  if (by === "nameAsc") return copy.sort((a, b) => a.name.localeCompare(b.name, "zh", { numeric: true }));
-  if (by === "nameDesc") return copy.sort((a, b) => b.name.localeCompare(a.name, "zh", { numeric: true }));
-  return copy;
+  switch (pref.by) {
+    case "nameAsc":
+      return copy.sort((a, b) => a.name.localeCompare(b.name, "zh", { numeric: true }));
+    case "nameDesc":
+      return copy.sort((a, b) => b.name.localeCompare(a.name, "zh", { numeric: true }));
+    case "custom": {
+      const rank = new Map((pref.manual || []).map((id, i) => [id, i]));
+      const base = new Map(copy.map((nb, i) => [nb.id, i]));
+      return copy.sort((a, b) => {
+        const ra = rank.has(a.id) ? rank.get(a.id)! : 1e9 + base.get(a.id)!;
+        const rb = rank.has(b.id) ? rank.get(b.id)! : 1e9 + base.get(b.id)!;
+        return ra - rb;
+      });
+    }
+    default:
+      return copy;
+  }
 }
 
 /** 按排序偏好排出显示顺序；不修改原数组。 */

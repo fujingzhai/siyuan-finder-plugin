@@ -72,8 +72,8 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
       title: "移动到…",
       width: "420px",
       content: `
-        <div class="b3-dialog__content cnav-picker">
-          <div class="cnav-picker-tree"><div class="cnav-picker-loading">加载中…</div></div>
+        <div class="b3-dialog__content zj-picker">
+          <div class="zj-picker-tree"><div class="zj-picker-loading">加载中…</div></div>
         </div>
         <div class="b3-dialog__action">
           <button class="b3-button b3-button--cancel">取消</button>
@@ -83,7 +83,7 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
       destroyCallback: () => done(null)
     });
 
-    const tree = dialog.element.querySelector(".cnav-picker-tree") as HTMLElement;
+    const tree = dialog.element.querySelector(".zj-picker-tree") as HTMLElement;
     const [cancelBtn, okBtn] = Array.from(
       dialog.element.querySelectorAll(".b3-dialog__action .b3-button")
     ) as HTMLButtonElement[];
@@ -95,9 +95,9 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
     });
 
     const select = (row: HTMLElement, target: MoveTarget) => {
-      tree.querySelectorAll(".cnav-picker-row--selected").forEach((el) =>
-        el.classList.remove("cnav-picker-row--selected"));
-      row.classList.add("cnav-picker-row--selected");
+      tree.querySelectorAll(".zj-picker-row--selected").forEach((el) =>
+        el.classList.remove("zj-picker-row--selected"));
+      row.classList.add("zj-picker-row--selected");
       selected = target;
       okBtn.disabled = false;
     };
@@ -110,28 +110,28 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
       loadChildren?: (container: HTMLElement) => Promise<void>;
     }): HTMLElement => {
       const wrap = document.createElement("div");
-      wrap.className = "cnav-picker-node";
+      wrap.className = "zj-picker-node";
       const row = document.createElement("div");
-      row.className = "cnav-picker-row" + (opts.target ? "" : " cnav-picker-row--disabled");
+      row.className = "zj-picker-row" + (opts.target ? "" : " zj-picker-row--disabled");
       row.innerHTML = `
-        <span class="cnav-picker-arrow${opts.hasChildren ? "" : " fn__hidden"}"><svg><use xlink:href="#iconRight"></use></svg></span>
+        <span class="zj-picker-arrow${opts.hasChildren ? "" : " fn__hidden"}"><svg><use xlink:href="#iconRight"></use></svg></span>
         ${opts.icon}
-        <span class="cnav-picker-title">${escapeHTML(opts.title)}</span>`;
+        <span class="zj-picker-title">${escapeHTML(opts.title)}</span>`;
       wrap.appendChild(row);
       const childBox = document.createElement("div");
-      childBox.className = "cnav-picker-children fn__none";
+      childBox.className = "zj-picker-children fn__none";
       wrap.appendChild(childBox);
 
       let loaded = false;
-      const arrow = row.querySelector(".cnav-picker-arrow") as HTMLElement;
+      const arrow = row.querySelector(".zj-picker-arrow") as HTMLElement;
       arrow.addEventListener("click", async (e) => {
         e.stopPropagation();
         const open = childBox.classList.contains("fn__none");
         childBox.classList.toggle("fn__none", !open);
-        arrow.classList.toggle("cnav-picker-arrow--open", open);
+        arrow.classList.toggle("zj-picker-arrow--open", open);
         if (open && !loaded && opts.loadChildren) {
           loaded = true;
-          childBox.innerHTML = `<div class="cnav-picker-loading">加载中…</div>`;
+          childBox.innerHTML = `<div class="zj-picker-loading">加载中…</div>`;
           await opts.loadChildren(childBox);
         }
       });
@@ -146,7 +146,7 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
         const docs = await listDocs(notebook, path);
         container.innerHTML = "";
         if (!docs.length) {
-          container.innerHTML = `<div class="cnav-picker-loading">（无子文档）</div>`;
+          container.innerHTML = `<div class="zj-picker-loading">（无子文档）</div>`;
           return;
         }
         for (const doc of docs) {
@@ -160,7 +160,7 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
           }));
         }
       } catch (err) {
-        container.innerHTML = `<div class="cnav-picker-loading">${escapeHTML((err as Error).message)}</div>`;
+        container.innerHTML = `<div class="zj-picker-loading">${escapeHTML((err as Error).message)}</div>`;
       }
     };
 
@@ -176,7 +176,7 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
         }));
       }
     }).catch((err) => {
-      tree.innerHTML = `<div class="cnav-picker-loading">${escapeHTML((err as Error).message)}</div>`;
+      tree.innerHTML = `<div class="zj-picker-loading">${escapeHTML((err as Error).message)}</div>`;
     });
   });
 }
@@ -189,7 +189,7 @@ export function openSettingsDialog(
 ): void {
   const showAll = settings.notebooks.length === 0;
   const rows = notebooks.map((nb) => `
-    <label class="fn__flex b3-label cnav-settings-row">
+    <label class="fn__flex b3-label zj-settings-row">
       <input type="checkbox" class="b3-switch fn__flex-center" data-id="${nb.id}"
         ${showAll || settings.notebooks.includes(nb.id) ? "checked" : ""}>
       <span class="fn__space"></span>
@@ -199,18 +199,18 @@ export function openSettingsDialog(
     </label>`).join("");
 
   const dialog = new Dialog({
-    title: "分栏导航设置",
+    title: "展卷设置",
     width: "420px",
     content: `
       <div class="b3-dialog__content">
-        <div class="cnav-settings-caption">显示的笔记本</div>
-        <div class="cnav-settings-list">${rows}</div>
+        <div class="zj-settings-caption">显示的笔记本</div>
+        <div class="zj-settings-list">${rows}</div>
         <div class="fn__hr--b"></div>
-        <label class="fn__flex b3-label cnav-settings-row">
+        <label class="fn__flex b3-label zj-settings-row">
           <input type="checkbox" class="b3-switch fn__flex-center" data-role="clickOpens"
             ${settings.clickOpensDoc ? "checked" : ""}>
           <span class="fn__space"></span>
-          <span>单击文档时在编辑器中打开<div class="b3-label__text">关闭后单击仅展开子级，双击才打开文档</div></span>
+          <span>单击文档时在编辑器中打开<div class="b3-label__text">关闭后单击仅展开子级与预览，双击才打开文档</div></span>
         </label>
       </div>
       <div class="b3-dialog__action">

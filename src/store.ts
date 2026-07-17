@@ -1,7 +1,10 @@
 import type { Plugin } from "siyuan";
 import type { SortBy, SortPref, Settings, StoreData } from "./types";
 
-const DATA_FILE = "columns-nav.json";
+const DATA_FILE = "handscroll.json";
+
+/** 前身“分栏导航”插件的数据文件，首次启用时继承其偏好 */
+const LEGACY_FILE = "data/storage/petal/siyuan-columns-nav/columns-nav.json";
 
 const DEFAULT_DATA: StoreData = {
   settings: {
@@ -21,12 +24,37 @@ export class Store {
 
   async load(): Promise<void> {
     const raw = (await this.plugin.loadData(DATA_FILE)) as Partial<StoreData> | null;
-    if (raw && typeof raw === "object") {
-      this.data = {
-        settings: { ...DEFAULT_DATA.settings, ...(raw.settings || {}) },
-        sortPrefs: raw.sortPrefs || {},
-        state: raw.state || {}
-      };
+    if (raw && typeof raw === "object" && raw.settings) {
+      this.apply(raw);
+      return;
+    }
+    await this.migrateFromColumnsNav();
+  }
+
+  private apply(raw: Partial<StoreData>): void {
+    this.data = {
+      settings: { ...DEFAULT_DATA.settings, ...(raw.settings || {}) },
+      sortPrefs: raw.sortPrefs || {},
+      state: raw.state || {}
+    };
+  }
+
+  /** 一次性继承旧“分栏导航”插件的排序偏好与设置（读不到就静默跳过）。 */
+  private async migrateFromColumnsNav(): Promise<void> {
+    try {
+      const res = await fetch("/api/file/getFile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: LEGACY_FILE })
+      });
+      if (!res.ok) return;
+      const legacy = (await res.json()) as Partial<StoreData> & { code?: number };
+      // getFile 失败时返回 {code, msg}，成功时直接返回文件内容
+      if (!legacy || typeof legacy !== "object" || !legacy.settings) return;
+      this.apply(legacy);
+      this.save();
+    } catch {
+      // 旧插件不存在或数据不可读，全新开始即可
     }
   }
 

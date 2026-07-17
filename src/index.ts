@@ -1,20 +1,25 @@
 import { Plugin, openTab } from "siyuan";
 import type { IWebSocketData } from "siyuan";
-import { ColumnsNavApp } from "./app";
+import { HandscrollApp } from "./app";
 import { shouldRefreshForWs } from "./helpers";
 import { Store } from "./store";
 import "./style.css";
 
-const TAB_TYPE = "columns_nav_tab";
+const TAB_TYPE = "handscroll_tab";
 
 const ICONS = `
-<symbol id="iconColumnsNav" viewBox="0 0 32 32">
-  <path d="M4 5a2 2 0 0 1 2-2h20a2 2 0 0 1 2 2v22a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5zm2.5.5v21h5v-21h-5zm7.5 0v21h5v-21h-5zm7.5 0v21h4v-21h-4zM8 8h2.5v2H8V8zm0 4h2.5v2H8v-2zm7.5-4H18v2h-2.5V8zm0 4H18v2h-2.5v-2z"/>
+<symbol id="iconHandscroll" viewBox="0 0 32 32">
+  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3.5" y="6.5" width="5" height="19" rx="2.5"/>
+    <path d="M8.5 9h17.5a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5H8.5"/>
+    <path d="M15.5 9v14"/>
+    <path d="M22 9v14"/>
+  </g>
 </symbol>`;
 
-export default class ColumnsNavPlugin extends Plugin {
+export default class HandscrollPlugin extends Plugin {
   store!: Store;
-  private apps = new Set<ColumnsNavApp>();
+  private apps = new Set<HandscrollApp>();
   private refreshDebounce = 0;
 
   private scheduleRefresh = (event: CustomEvent<IWebSocketData>): void => {
@@ -32,35 +37,35 @@ export default class ColumnsNavPlugin extends Plugin {
     this.eventBus.on("ws-main", this.scheduleRefresh);
 
     const plugin = this;
-    const mountTab = (tab: { element: HTMLElement; cnavApp?: ColumnsNavApp }) => {
-      if (tab.cnavApp) {
-        plugin.apps.delete(tab.cnavApp);
-        tab.cnavApp.destroy();
+    const mountTab = (tab: { element: HTMLElement; zjApp?: HandscrollApp }) => {
+      if (tab.zjApp) {
+        plugin.apps.delete(tab.zjApp);
+        tab.zjApp.destroy();
       }
-      const app = new ColumnsNavApp(tab.element, { app: plugin.app, store: plugin.store });
-      tab.cnavApp = app;
+      const app = new HandscrollApp(tab.element, { app: plugin.app, store: plugin.store });
+      tab.zjApp = app;
       plugin.apps.add(app);
       app.mount();
     };
     this.addTab({
       type: TAB_TYPE,
       init() {
-        mountTab(this as unknown as { element: HTMLElement; cnavApp?: ColumnsNavApp });
+        mountTab(this as unknown as { element: HTMLElement; zjApp?: HandscrollApp });
       },
       // 思源停用再启用插件时会保留已打开的自定义页签；主动重挂载，避免旧实例残留。
       update() {
-        mountTab(this as unknown as { element: HTMLElement; cnavApp?: ColumnsNavApp });
+        mountTab(this as unknown as { element: HTMLElement; zjApp?: HandscrollApp });
       },
       destroy() {
-        const app = (this as unknown as { cnavApp?: ColumnsNavApp }).cnavApp;
+        const app = (this as unknown as { zjApp?: HandscrollApp }).zjApp;
         if (app) plugin.apps.delete(app);
         app?.destroy();
       }
     });
 
     this.addTopBar({
-      icon: "iconColumnsNav",
-      title: "分栏导航",
+      icon: "iconHandscroll",
+      title: "展卷",
       position: "right",
       callback: () => this.openPanel()
     });
@@ -76,6 +81,7 @@ export default class ColumnsNavPlugin extends Plugin {
     this.eventBus.off("ws-main", this.scheduleRefresh);
     window.clearTimeout(this.refreshDebounce);
     void this.store?.flush();
+    this.apps.forEach((app) => app.destroy());
     this.apps.clear();
   }
 
@@ -83,8 +89,8 @@ export default class ColumnsNavPlugin extends Plugin {
     openTab({
       app: this.app,
       custom: {
-        icon: "iconColumnsNav",
-        title: "分栏导航",
+        icon: "iconHandscroll",
+        title: "展卷",
         id: this.name + TAB_TYPE
       }
     });

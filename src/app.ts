@@ -1,10 +1,10 @@
-import { App, Menu, confirm } from "siyuan";
+import { App, Menu, Protyle, confirm } from "siyuan";
 import { showMessage } from "siyuan";
 import * as api from "./api";
 import type { Store } from "./store";
 import type { DocItem, NotebookInfo, SortBy } from "./types";
 import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, SORT_LABELS } from "./types";
-import { escapeHTML, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
+import { escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
 import { moveIdToEnd, validateDocTitle } from "./helpers";
 
@@ -18,13 +18,18 @@ interface ColumnCtx {
   title: string;
 }
 
+/** 拖拽载荷：文档（移动/排序）或笔记本（自定义排序） */
+type DragPayload =
+  | { kind: "doc"; item: DocItem; fromKey: string }
+  | { kind: "notebook"; nb: NotebookInfo };
+
 const SORT_ORDER: SortBy[] = [
   "doctree", "nameAsc", "nameDesc", "updatedDesc", "updatedAsc", "createdDesc", "createdAsc", "custom"
 ];
 
 const ROOT_GRID_SCROLL_KEY = "__root_grid__";
 
-export class ColumnsNavApp {
+export class HandscrollApp {
   private app: App;
   private store: Store;
   private root: HTMLElement;
@@ -32,18 +37,22 @@ export class ColumnsNavApp {
   private notebooks: NotebookInfo[] = [];
   /** 每个笔记本的第一层文档；全部常驻在顶层网格的第二栏 */
   private rootLists = new Map<string, DocItem[]>();
-  /** 当前定位的笔记本；只影响高亮，不控制第二栏内容是否出现 */
+  /** 当前定位的笔记本；只影响高亮与第二栏底部工具条的作用对象 */
   private activeNotebook: string | null = null;
-  /** 文档选中链：chain[0] 是第二栏选中的文档 */
+  /** 文档选中链：chain[0] 是第二栏选中的文档，链尾是预览面板的对象 */
   private chain: DocItem[] = [];
   /** childLists[i] = chain[i] 的子文档 */
   private childLists: DocItem[][] = [];
 
-  private dragging: { item: DocItem; fromKey: string } | null = null;
+  private dragging: DragPayload | null = null;
   private destroyed = false;
   private loadSeq = 0;
   private selectionSeq = 0;
   private refreshing = false;
+
+  private previewSeq = 0;
+  private previewTimer = 0;
+  private protyle: Protyle | null = null;
 
   constructor(root: HTMLElement, opts: { app: App; store: Store }) {
     this.root = root;
@@ -52,14 +61,17 @@ export class ColumnsNavApp {
   }
 
   mount(): void {
-    this.root.classList.add("cnav");
-    this.root.innerHTML = `<div class="cnav-loading">加载中…</div>`;
+    this.root.classList.add("zj");
+    this.root.innerHTML = `<div class="zj-loading">加载中…</div>`;
     void this.fullRefresh();
   }
 
   destroy(): void {
     this.destroyed = true;
     this.selectionSeq += 1;
+    this.previewSeq += 1;
+    window.clearTimeout(this.previewTimer);
+    this.destroyProtyle();
     this.root.innerHTML = "";
   }
 
@@ -67,6 +79,15 @@ export class ColumnsNavApp {
   refreshSoft(): void {
     if (this.destroyed || this.dragging) return;
     void this.fullRefresh();
+  }
+
+  private destroyProtyle(): void {
+    try {
+      this.protyle?.destroy();
+    } catch {
+      // 预览器可能已随 DOM 一起被回收
+    }
+    this.protyle = null;
   }
 
   // ---------- 数据加载 ----------
@@ -125,7 +146,7 @@ export class ColumnsNavApp {
       this.render();
     } catch (err) {
       if (seq !== this.loadSeq || this.destroyed) return;
-      this.root.innerHTML = `<div class="cnav-loading">加载失败：${escapeHTML((err as Error).message)}</div>`;
+      this.root.innerHTML = `<div class="zj-loading">加载失败：${escapeHTML((err as Error).message)}</div>`;
     }
   }
 
@@ -137,17 +158,22 @@ export class ColumnsNavApp {
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
       scrollTops.set(el.dataset.scrollKey!, el.scrollTop);
     });
-    const wrap = this.root.querySelector<HTMLElement>(".cnav-columns");
+    const wrap = this.root.querySelector<HTMLElement>(".zj-columns");
     const scrollLeft = wrap ? wrap.scrollLeft : 0;
 
+    // 预览器挂在即将被替换的 DOM 上，必须先销毁再重建
+    this.destroyProtyle();
     this.root.innerHTML = "";
     this.root.appendChild(this.buildToolbar());
 
     const columns = document.createElement("div");
-    columns.className = "cnav-columns";
+    columns.className = "zj-columns";
     columns.appendChild(this.buildRootGrid());
     for (let i = 0; i < this.childLists.length; i++) {
       columns.appendChild(this.buildChildColumn(i));
+    }
+    if (this.chain.length) {
+      columns.appendChild(this.buildPreviewPanel());
     }
     this.root.appendChild(columns);
 
@@ -156,44 +182,44 @@ export class ColumnsNavApp {
       if (st !== undefined) el.scrollTop = st;
     });
     columns.scrollLeft = scrollLeft;
-    if (this.childLists.length && columns.scrollWidth > columns.clientWidth + scrollLeft) {
+    if (this.chain.length && columns.scrollWidth > columns.clientWidth + scrollLeft) {
       columns.scrollLeft = columns.scrollWidth;
     }
   }
 
   private buildToolbar(): HTMLElement {
     const bar = document.createElement("div");
-    bar.className = "cnav-toolbar";
+    bar.className = "zj-toolbar";
 
     const crumbs = document.createElement("div");
-    crumbs.className = "cnav-crumbs";
+    crumbs.className = "zj-crumbs";
     const nb = this.notebooks.find((n) => n.id === this.activeNotebook);
     const parts: string[] = [];
     if (nb) parts.push(escapeHTML(nb.name));
     if (parts.length) {
       this.chain.forEach((d) => parts.push(escapeHTML(d.title)));
-      crumbs.innerHTML = parts.join(`<span class="cnav-crumb-sep">›</span>`);
+      crumbs.innerHTML = parts.join(`<span class="zj-crumb-sep">›</span>`);
     } else {
-      crumbs.innerHTML = `<span class="cnav-crumb-hint">点击文档打开，点击 › 仅展开子级</span>`;
+      crumbs.innerHTML = `<span class="zj-crumb-hint">点击文档打开，点击 › 仅展开子级</span>`;
     }
     bar.appendChild(crumbs);
 
     const btns = document.createElement("div");
-    btns.className = "cnav-toolbar-btns";
+    btns.className = "zj-toolbar-btns";
     btns.innerHTML = `
-      <span class="cnav-tbtn" data-role="refresh" title="刷新"><svg><use xlink:href="#iconRefresh"></use></svg></span>
-      <span class="cnav-tbtn" data-role="settings" title="设置"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
+      <span class="zj-tbtn" data-role="refresh" title="刷新"><svg><use xlink:href="#iconRefresh"></use></svg></span>
+      <span class="zj-tbtn" data-role="settings" title="设置"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
     btns.querySelector("[data-role=refresh]")!.addEventListener("click", async (e) => {
       if (this.refreshing) return;
       this.refreshing = true;
       const icon = (e.currentTarget as HTMLElement).querySelector("svg");
-      icon?.classList.add("cnav-spin");
+      icon?.classList.add("zj-spin");
       try {
         await this.fullRefresh();
-        showMessage("分栏导航已刷新", 2500, "info");
+        showMessage("展卷已刷新", 2500, "info");
       } finally {
         this.refreshing = false;
-        icon?.classList.remove("cnav-spin");
+        icon?.classList.remove("zj-spin");
       }
     });
     btns.querySelector("[data-role=settings]")!.addEventListener("click", () => {
@@ -206,32 +232,20 @@ export class ColumnsNavApp {
     return bar;
   }
 
-  /** 顶层固定父子网格：父级跨行只负责对齐，视觉上仍保持轻量的分栏导航。 */
+  /**
+   * 顶层常驻的父子两栏：左为笔记本，右为其一级笔记，纵向对齐；
+   * 组与组之间用贯通两栏的留白间隔。底部是两栏各自的排序/新建工具条。
+   */
   private buildRootGrid(): HTMLElement {
     const pair = document.createElement("div");
-    pair.className = "cnav-root-pair";
+    pair.className = "zj-root-pair";
     const shown = this.shownNotebooks();
 
-    const notebookHeader = document.createElement("div");
-    notebookHeader.className = "cnav-header cnav-root-head cnav-root-head--notebooks";
-    notebookHeader.innerHTML = `
-      <span class="cnav-icon">🗄️</span>
-      <span class="cnav-header-title">笔记本</span>
-      <span class="cnav-header-count">${shown.length}</span>`;
-    pair.appendChild(notebookHeader);
-
-    // 右栏无需“一级笔记”之类的解释性标题，父子关系由网格对齐直接表达。
-    const rootHeader = document.createElement("div");
-    rootHeader.className = "cnav-header cnav-root-head cnav-root-head--docs";
-    rootHeader.setAttribute("aria-hidden", "true");
-    pair.appendChild(rootHeader);
-
     const grid = document.createElement("div");
-    grid.className = "cnav-root-grid";
+    grid.className = "zj-root-grid";
     grid.dataset.scrollKey = ROOT_GRID_SCROLL_KEY;
 
-    const notebookPref = this.store.sortPref(NOTEBOOKS_KEY);
-    const sortedNotebooks = sortNotebooks(shown, notebookPref.by);
+    const sortedNotebooks = sortNotebooks(shown, this.store.sortPref(NOTEBOOKS_KEY));
     let row = 1;
     for (const [notebookIndex, nb] of sortedNotebooks.entries()) {
       const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
@@ -246,83 +260,91 @@ export class ColumnsNavApp {
       if (items.length) {
         items.forEach((item, index) => {
           const el = this.buildItem(ctx, item, 0);
-          el.classList.add("cnav-root-doc");
+          el.classList.add("zj-root-doc");
           el.style.gridRow = String(row + index);
           el.style.gridColumn = "2";
           grid.appendChild(el);
         });
       } else {
         const empty = document.createElement("div");
-        empty.className = "cnav-root-empty";
+        empty.className = "zj-root-empty";
         empty.textContent = "（空）";
         empty.style.gridRow = String(row);
         empty.style.gridColumn = "2";
         this.bindDropTarget(empty, ctx, null);
         grid.appendChild(empty);
       }
+      row += span;
 
       if (notebookIndex < sortedNotebooks.length - 1) {
-        const divider = document.createElement("div");
-        divider.className = "cnav-root-group-divider";
-        divider.style.gridRow = `${row} / span ${span}`;
-        divider.style.gridColumn = "1 / 3";
-        grid.appendChild(divider);
+        const gap = document.createElement("div");
+        gap.className = "zj-group-gap";
+        gap.style.gridRow = String(row);
+        gap.style.gridColumn = "1 / 3";
+        grid.appendChild(gap);
+        row += 1;
       }
-      row += span;
     }
 
     if (!shown.length) {
-      grid.innerHTML = `<div class="cnav-empty cnav-root-grid-empty">没有可显示的笔记本，请在设置中勾选</div>`;
+      grid.innerHTML = `<div class="zj-empty zj-root-grid-empty">没有可显示的笔记本，请在设置中勾选</div>`;
     }
     pair.appendChild(grid);
 
-    const notebookFooter = this.buildNotebookFooter();
-    notebookFooter.classList.add("cnav-root-footer--notebooks");
-    pair.appendChild(notebookFooter);
-    const blankFooter = document.createElement("div");
-    blankFooter.className = "cnav-footer cnav-root-footer-blank";
-    blankFooter.setAttribute("aria-hidden", "true");
-    pair.appendChild(blankFooter);
+    const footers = document.createElement("div");
+    footers.className = "zj-root-footers";
+    footers.appendChild(this.buildNotebookFooter());
+    footers.appendChild(this.buildRootDocsFooter());
+    pair.appendChild(footers);
     return pair;
   }
 
   private buildNotebookCell(ctx: ColumnCtx, nb: NotebookInfo, count: number): HTMLElement {
     const el = document.createElement("div");
-    el.className = "cnav-parent-cell";
-    if (nb.id === this.activeNotebook) el.classList.add("cnav-parent-cell--active");
-    const pref = this.store.sortPref(ctx.key);
+    el.className = "zj-nbcell";
+    if (nb.id === this.activeNotebook) el.classList.add("zj-nbcell--active");
     el.innerHTML = `
-      <span class="cnav-parent-row">
+      <span class="zj-nbrow">
         ${notebookIconHTML(nb)}
-        <span class="cnav-item-title" title="${escapeHTML(nb.name)}">${escapeHTML(nb.name)}</span>
-        <span class="cnav-item-count">${count}</span>
-        <span class="cnav-parent-actions">
-          <span class="cnav-cell-btn${pref.by === "doctree" ? "" : " cnav-cell-btn--on"}" data-role="sort" title="本组排序：${SORT_LABELS[pref.by]}"><svg><use xlink:href="#iconSort"></use></svg></span>
-          <span class="cnav-cell-btn" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档"><svg><use xlink:href="#iconAdd"></use></svg></span>
-        </span>
+        <span class="zj-item-title" title="${escapeHTML(nb.name)}">${escapeHTML(nb.name)}</span>
+        <span class="zj-item-count">${count}</span>
       </span>`;
     el.addEventListener("click", () => this.locateNotebook(nb.id));
-    el.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
       e.stopPropagation();
-      this.openSortMenu(ctx, e.currentTarget as HTMLElement);
+      this.openNotebookMenu(ctx, nb, e);
     });
-    el.querySelector("[data-role=add]")!.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void this.createDocIn(ctx);
+
+    // 笔记本可拖拽排序（自定义顺序）
+    el.draggable = true;
+    el.addEventListener("dragstart", (e) => {
+      this.dragging = { kind: "notebook", nb };
+      el.classList.add("zj-item--dragging");
+      e.dataTransfer!.effectAllowed = "move";
+      e.dataTransfer!.setData("text/plain", nb.id);
     });
-    // 拖文档到笔记本上 = 移动到该笔记本根部
-    this.bindDropTarget(el, ctx, null);
+    el.addEventListener("dragend", () => {
+      this.dragging = null;
+      this.clearDropMarks();
+      el.classList.remove("zj-item--dragging");
+    });
+    this.bindNotebookDrop(el, ctx, nb);
     return el;
   }
 
+  /** 第一栏底部：笔记本排序 + 新建笔记本。 */
   private buildNotebookFooter(): HTMLElement {
     const footer = document.createElement("div");
-    footer.className = "cnav-footer";
+    footer.className = "zj-footer zj-root-footer--notebooks";
     const pref = this.store.sortPref(NOTEBOOKS_KEY);
     const label = NOTEBOOK_SORTS.find((s) => s.by === pref.by)?.label || "默认顺序";
     footer.innerHTML = `
-      <button class="b3-button b3-button--outline cnav-fbtn${pref.by === "doctree" ? "" : " cnav-fbtn--on"}" data-role="sort" title="笔记本排序">
+      <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="笔记本排序">
         <svg><use xlink:href="#iconSort"></use></svg><span>${label}</span>
+      </button>
+      <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="新建笔记本">
+        <svg><use xlink:href="#iconAdd"></use></svg>
       </button>`;
     footer.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -332,13 +354,53 @@ export class ColumnsNavApp {
           icon: pref.by === s.by ? "iconSelect" : undefined,
           label: s.label,
           click: () => {
-            this.store.setSortBy(NOTEBOOKS_KEY, s.by as SortBy);
+            if (s.by === "custom" && !(this.store.sortPref(NOTEBOOKS_KEY).manual || []).length) {
+              // 首次切自定义：以当前显示顺序为基准
+              const displayed = sortNotebooks(this.shownNotebooks(), pref).map((n) => n.id);
+              this.store.setManualOrder(NOTEBOOKS_KEY, displayed);
+            } else {
+              this.store.setSortBy(NOTEBOOKS_KEY, s.by);
+            }
             this.render();
           }
         });
       }
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
       menu.open({ x: rect.left, y: rect.top, isLeft: false });
+    });
+    footer.querySelector("[data-role=add]")!.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void this.createNotebookPrompt();
+    });
+    return footer;
+  }
+
+  /** 第二栏底部：当前定位笔记本的一级笔记排序 + 在其根部新建文档。 */
+  private buildRootDocsFooter(): HTMLElement {
+    const footer = document.createElement("div");
+    footer.className = "zj-footer zj-root-footer--docs";
+    const shown = this.shownNotebooks();
+    const nb = shown.find((n) => n.id === this.activeNotebook) || shown[0];
+    if (!nb) {
+      footer.innerHTML = `<span class="zj-footer-hint">—</span>`;
+      return footer;
+    }
+    const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
+    const pref = this.store.sortPref(ctx.key);
+    footer.innerHTML = `
+      <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="「${escapeHTML(nb.name)}」一级笔记排序（点击左栏笔记本可切换作用对象）">
+        <svg><use xlink:href="#iconSort"></use></svg><span>${SORT_LABELS[pref.by]}</span>
+      </button>
+      <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档">
+        <svg><use xlink:href="#iconAdd"></use></svg>
+      </button>`;
+    footer.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openSortMenu(ctx, e.currentTarget as HTMLElement);
+    });
+    footer.querySelector("[data-role=add]")!.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void this.createDocIn(ctx);
     });
     return footer;
   }
@@ -347,16 +409,7 @@ export class ColumnsNavApp {
     const parent = this.chain[level];
     const ctx: ColumnCtx = { key: parent.id, box: parent.box, parentDoc: parent, title: parent.title };
     const col = document.createElement("div");
-    col.className = "cnav-col";
-
-    const header = document.createElement("div");
-    header.className = "cnav-header";
-    header.innerHTML = `
-      ${iconHTML(parent)}
-      <span class="cnav-header-title" title="${escapeHTML(ctx.title)}">${escapeHTML(ctx.title)}</span>
-      <span class="cnav-header-count">${this.childLists[level].length}</span>`;
-    this.bindDropTarget(header, ctx, null);
-    col.appendChild(header);
+    col.className = "zj-col";
 
     const list = this.buildList(ctx, this.childLists[level], level + 1);
     list.dataset.scrollKey = ctx.key;
@@ -367,13 +420,13 @@ export class ColumnsNavApp {
 
   private buildFooter(ctx: ColumnCtx): HTMLElement {
     const footer = document.createElement("div");
-    footer.className = "cnav-footer";
+    footer.className = "zj-footer";
     const pref = this.store.sortPref(ctx.key);
     footer.innerHTML = `
-      <button class="b3-button b3-button--outline cnav-fbtn${pref.by === "doctree" ? "" : " cnav-fbtn--on"}" data-role="sort" title="本栏排序（每一栏可分别设置并记忆）">
+      <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="本栏排序（每一栏可分别设置并记忆）">
         <svg><use xlink:href="#iconSort"></use></svg><span>${SORT_LABELS[pref.by]}</span>
       </button>
-      <button class="b3-button b3-button--outline cnav-fbtn cnav-fbtn--sq" data-role="add" title="在本栏新建文档">
+      <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="在本栏新建文档">
         <svg><use xlink:href="#iconAdd"></use></svg>
       </button>`;
     footer.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
@@ -389,11 +442,11 @@ export class ColumnsNavApp {
 
   private buildList(ctx: ColumnCtx, items: DocItem[], level: number): HTMLElement {
     const list = document.createElement("div");
-    list.className = "cnav-list";
+    list.className = "zj-list";
     const sorted = sortItems(items, this.store.sortPref(ctx.key));
     if (!sorted.length) {
       const empty = document.createElement("div");
-      empty.className = "cnav-empty";
+      empty.className = "zj-empty";
       empty.textContent = "（空）";
       list.appendChild(empty);
     }
@@ -406,22 +459,22 @@ export class ColumnsNavApp {
 
   private buildItem(ctx: ColumnCtx, item: DocItem, level: number): HTMLElement {
     const el = document.createElement("div");
-    el.className = "cnav-item";
+    el.className = "zj-item";
     const sel = this.chain[level];
     if (sel && sel.id === item.id) {
-      el.classList.add(level === this.chain.length - 1 ? "cnav-item--active" : "cnav-item--selected");
+      el.classList.add(level === this.chain.length - 1 ? "zj-item--active" : "zj-item--selected");
     }
     el.draggable = true;
     el.dataset.id = item.id;
     el.innerHTML = `
       ${iconHTML(item)}
-      <span class="cnav-item-title" title="${escapeHTML(item.title)}">${escapeHTML(item.title)}</span>
+      <span class="zj-item-title" title="${escapeHTML(item.title)}">${escapeHTML(item.title)}</span>
       ${item.subFileCount > 0
-        ? `<span class="cnav-item-sub"><span class="cnav-item-count">${item.subFileCount}</span><svg class="cnav-chevron"><use xlink:href="#iconRight"></use></svg></span>`
+        ? `<span class="zj-item-sub"><span class="zj-item-count">${item.subFileCount}</span><svg class="zj-chevron"><use xlink:href="#iconRight"></use></svg></span>`
         : ""}`;
 
     el.addEventListener("click", (e) => {
-      const expandOnly = !!(e.target as HTMLElement).closest(".cnav-item-sub");
+      const expandOnly = !!(e.target as HTMLElement).closest(".zj-item-sub");
       void this.selectItem(level, item, expandOnly);
     });
     el.addEventListener("dblclick", () => {
@@ -434,23 +487,23 @@ export class ColumnsNavApp {
     });
 
     el.addEventListener("dragstart", (e) => {
-      this.dragging = { item, fromKey: ctx.key };
-      el.classList.add("cnav-item--dragging");
+      this.dragging = { kind: "doc", item, fromKey: ctx.key };
+      el.classList.add("zj-item--dragging");
       e.dataTransfer!.effectAllowed = "move";
       e.dataTransfer!.setData("text/plain", item.id);
     });
     el.addEventListener("dragend", () => {
       this.dragging = null;
       this.clearDropMarks();
-      el.classList.remove("cnav-item--dragging");
+      el.classList.remove("zj-item--dragging");
     });
     this.bindDropTarget(el, ctx, item);
     return el;
   }
 
   private clearDropMarks(): void {
-    this.root.querySelectorAll(".cnav-drop-before,.cnav-drop-after,.cnav-drop-into").forEach((el) => {
-      el.classList.remove("cnav-drop-before", "cnav-drop-after", "cnav-drop-into");
+    this.root.querySelectorAll(".zj-drop-before,.zj-drop-after,.zj-drop-into").forEach((el) => {
+      el.classList.remove("zj-drop-before", "zj-drop-after", "zj-drop-into");
     });
   }
 
@@ -497,21 +550,23 @@ export class ColumnsNavApp {
       menu.addItem({
         icon: pref.by === by ? "iconSelect" : undefined,
         label: SORT_LABELS[by],
-        click: () => {
-          if (by === "custom" && !(this.store.sortPref(ctx.key).manual || []).length) {
-            // 首次切自定义：以当前显示顺序为基准
-            const items = this.itemsOf(ctx);
-            const displayed = sortItems(items, pref).map((d) => d.id);
-            this.store.setManualOrder(ctx.key, displayed);
-          } else {
-            this.store.setSortBy(ctx.key, by);
-          }
-          this.render();
-        }
+        click: () => this.applySort(ctx, by)
       });
     }
     const rect = anchor.getBoundingClientRect();
-    menu.open({ x: rect.left, y: rect.bottom + 4, isLeft: false });
+    menu.open({ x: rect.left, y: rect.top, isLeft: false });
+  }
+
+  private applySort(ctx: ColumnCtx, by: SortBy): void {
+    if (by === "custom" && !(this.store.sortPref(ctx.key).manual || []).length) {
+      // 首次切自定义：以当前显示顺序为基准
+      const items = this.itemsOf(ctx);
+      const displayed = sortItems(items, this.store.sortPref(ctx.key)).map((d) => d.id);
+      this.store.setManualOrder(ctx.key, displayed);
+    } else {
+      this.store.setSortBy(ctx.key, by);
+    }
+    this.render();
   }
 
   private itemsOf(ctx: ColumnCtx): DocItem[] {
@@ -566,6 +621,85 @@ export class ColumnsNavApp {
       }
     });
     menu.open({ x: e.clientX, y: e.clientY });
+  }
+
+  private openNotebookMenu(ctx: ColumnCtx, nb: NotebookInfo, e: MouseEvent): void {
+    const menu = new Menu();
+    menu.addItem({
+      icon: "iconAdd",
+      label: "在根部新建文档",
+      click: () => void this.createDocIn(ctx)
+    });
+    menu.addItem({
+      icon: "iconAdd",
+      label: "新建笔记本",
+      click: () => void this.createNotebookPrompt()
+    });
+    menu.addSeparator();
+    const pref = this.store.sortPref(ctx.key);
+    menu.addItem({
+      icon: "iconSort",
+      label: "一级笔记排序",
+      submenu: SORT_ORDER.map((by) => ({
+        icon: pref.by === by ? "iconSelect" : undefined,
+        label: SORT_LABELS[by],
+        click: () => this.applySort(ctx, by)
+      }))
+    });
+    menu.addSeparator();
+    menu.addItem({
+      icon: "iconEdit",
+      label: "重命名",
+      click: () => {
+        void textPrompt("重命名笔记本", nb.name).then(async (name) => {
+          if (!name || name === nb.name) return;
+          try {
+            await api.renameNotebook(nb.id, name);
+            await this.fullRefresh();
+          } catch (err) {
+            showMessage(`重命名失败：${(err as Error).message}`, 6000, "error");
+          }
+        });
+      }
+    });
+    menu.addItem({
+      icon: "iconClose",
+      label: "关闭笔记本",
+      click: () => {
+        confirm("关闭笔记本", `关闭「${escapeHTML(nb.name)}」后它将从面板与文档树中隐藏，可随时在文档树中重新打开。`, () => {
+          void api.closeNotebook(nb.id)
+            .then(() => this.fullRefresh())
+            .catch((err) => showMessage(`关闭失败：${(err as Error).message}`, 6000, "error"));
+        });
+      }
+    });
+    menu.addItem({
+      icon: "iconTrashcan",
+      label: "删除笔记本",
+      click: () => {
+        confirm(
+          "⚠️ 删除笔记本",
+          `将删除笔记本「${escapeHTML(nb.name)}」及其全部文档！此操作不像删除文档那样可以轻易恢复，仅能依靠数据仓库快照找回。若只是暂不使用，请改用「关闭笔记本」。`,
+          () => {
+            void api.removeNotebook(nb.id)
+              .then(() => this.fullRefresh())
+              .catch((err) => showMessage(`删除失败：${(err as Error).message}`, 6000, "error"));
+          }
+        );
+      }
+    });
+    menu.open({ x: e.clientX, y: e.clientY });
+  }
+
+  private async createNotebookPrompt(): Promise<void> {
+    const name = await textPrompt("新建笔记本", "", "笔记本名称");
+    if (!name) return;
+    try {
+      await api.createNotebook(name);
+      await this.fullRefresh();
+    } catch (err) {
+      showMessage(`新建笔记本失败：${(err as Error).message}`, 6000, "error");
+    }
   }
 
   private async createDocIn(ctx: ColumnCtx): Promise<void> {
@@ -624,12 +758,171 @@ export class ColumnsNavApp {
     }
   }
 
+  // ---------- 预览面板 ----------
+
+  /** 最右侧预览列：上半正文（思源只读渲染），下半元信息与反向链接。 */
+  private buildPreviewPanel(): HTMLElement {
+    const doc = this.chain[this.chain.length - 1];
+    const panel = document.createElement("div");
+    panel.className = "zj-preview";
+    panel.innerHTML = `
+      <div class="zj-preview-head">
+        ${iconHTML(doc)}
+        <span class="zj-preview-title" title="${escapeHTML(doc.title)}">${escapeHTML(doc.title)}</span>
+        <span class="zj-tbtn" data-role="open" title="在编辑器中打开"><svg><use xlink:href="#iconFile"></use></svg></span>
+      </div>
+      <div class="zj-preview-doc"><div class="zj-preview-loading">加载预览…</div></div>
+      <div class="zj-preview-info"><div class="zj-preview-loading">读取信息…</div></div>`;
+    panel.querySelector("[data-role=open]")!.addEventListener("click", () => api.openDoc(this.app, doc.id));
+
+    const docEl = panel.querySelector(".zj-preview-doc") as HTMLElement;
+    const infoEl = panel.querySelector(".zj-preview-info") as HTMLElement;
+    const seq = ++this.previewSeq;
+    window.clearTimeout(this.previewTimer);
+    // 连续点击时防抖，避免每次点击都重建一个编辑器实例
+    this.previewTimer = window.setTimeout(() => {
+      void this.loadPreview(seq, doc, docEl, infoEl);
+    }, 200);
+    return panel;
+  }
+
+  private async loadPreview(seq: number, doc: DocItem, docEl: HTMLElement, infoEl: HTMLElement): Promise<void> {
+    if (seq !== this.previewSeq || this.destroyed || !docEl.isConnected) return;
+
+    this.destroyProtyle();
+    docEl.innerHTML = "";
+    try {
+      const p = new Protyle(this.app, docEl, {
+        blockId: doc.id,
+        action: ["cb-get-all"],
+        render: {
+          background: false,
+          title: false,
+          gutter: false,
+          breadcrumb: false,
+          scroll: true
+        }
+      });
+      p.protyle.disabled = true;
+      this.protyle = p;
+    } catch (err) {
+      docEl.innerHTML = `<div class="zj-preview-loading">预览失败：${escapeHTML((err as Error).message)}</div>`;
+    }
+
+    try {
+      const [info, backs] = await Promise.all([api.getDocInfo(doc.id), api.getBacklinks(doc.id)]);
+      if (seq !== this.previewSeq || this.destroyed || !infoEl.isConnected) return;
+      infoEl.innerHTML = this.renderInfoHTML(doc, info, backs);
+      infoEl.querySelectorAll<HTMLElement>("[data-open-id]").forEach((el) => {
+        el.addEventListener("click", () => api.openDoc(this.app, el.dataset.openId!));
+      });
+    } catch (err) {
+      if (seq !== this.previewSeq || this.destroyed || !infoEl.isConnected) return;
+      infoEl.innerHTML = `<div class="zj-preview-loading">信息读取失败：${escapeHTML((err as Error).message)}</div>`;
+    }
+  }
+
+  private renderInfoHTML(doc: DocItem, info: api.DocInfo, backs: api.BacklinkSummary): string {
+    const metaRows = [
+      ["创建", fmtTime(doc.ctime)],
+      ["更新", fmtTime(doc.mtime)],
+      ["子文档", doc.subFileCount ? String(doc.subFileCount) : "无"],
+      ["被引用", info.refCount ? `${info.refCount} 次` : "无"]
+    ].map(([k, v]) => `<div class="zj-meta-row"><span class="zj-meta-key">${k}</span><span class="zj-meta-val">${escapeHTML(v)}</span></div>`).join("");
+
+    const ial = info.ial || {};
+    const chips: string[] = [];
+    if (ial.bookmark) chips.push(`<span class="zj-chip zj-chip--bookmark" title="书签">🔖 ${escapeHTML(ial.bookmark)}</span>`);
+    if (ial.name) chips.push(`<span class="zj-chip" title="命名">${escapeHTML(ial.name)}</span>`);
+    if (ial.alias) chips.push(`<span class="zj-chip" title="别名">${escapeHTML(ial.alias)}</span>`);
+    if (ial.memo) chips.push(`<span class="zj-chip" title="备注">📝 ${escapeHTML(ial.memo)}</span>`);
+    const chipsHTML = chips.length ? `<div class="zj-chips">${chips.join("")}</div>` : "";
+
+    const backRows = backs.docs.length
+      ? backs.docs.map((b) => `
+          <div class="zj-backlink" data-open-id="${b.id}" title="${escapeHTML(b.hPath || b.name)}">
+            <svg class="zj-backlink-icon"><use xlink:href="#iconRef"></use></svg>
+            <span class="zj-backlink-title">${escapeHTML(b.name)}</span>
+          </div>`).join("")
+      : `<div class="zj-preview-loading">暂无反向链接</div>`;
+    const mentions = backs.mentionsCount > 0
+      ? `<div class="zj-preview-loading">另有 ${backs.mentionsCount} 处未链接的提及</div>`
+      : "";
+
+    return `
+      <div class="zj-info-section">
+        <div class="zj-info-caption">信息</div>
+        ${metaRows}
+        ${chipsHTML}
+      </div>
+      <div class="zj-info-section">
+        <div class="zj-info-caption">反向链接${backs.linkRefsCount ? ` · ${backs.linkRefsCount}` : ""}</div>
+        ${backRows}
+        ${mentions}
+      </div>`;
+  }
+
   // ---------- 拖拽 ----------
 
+  /** 笔记本单元格：接受文档落入（移到根部），也接受笔记本前后排序。 */
+  private bindNotebookDrop(el: HTMLElement, ctx: ColumnCtx, nb: NotebookInfo): void {
+    el.addEventListener("dragover", (e) => {
+      const d = this.dragging;
+      if (!d) return;
+      if (d.kind === "notebook") {
+        if (d.nb.id === nb.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer!.dropEffect = "move";
+        this.clearDropMarks();
+        const rect = el.getBoundingClientRect();
+        const before = e.clientY - rect.top < rect.height / 2;
+        el.classList.add(before ? "zj-drop-before" : "zj-drop-after");
+      } else {
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer!.dropEffect = "move";
+        this.clearDropMarks();
+        el.classList.add("zj-drop-into");
+      }
+    });
+    el.addEventListener("dragleave", () => {
+      el.classList.remove("zj-drop-before", "zj-drop-after", "zj-drop-into");
+    });
+    el.addEventListener("drop", (e) => {
+      const d = this.dragging;
+      if (!d) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.clearDropMarks();
+      this.dragging = null;
+      if (d.kind === "notebook") {
+        const rect = el.getBoundingClientRect();
+        const zone = e.clientY - rect.top < rect.height / 2 ? "before" : "after";
+        this.reorderNotebooks(d.nb.id, nb.id, zone);
+      } else {
+        void this.dropInto(d.item, ctx, null);
+      }
+    });
+  }
+
+  /** 拖动笔记本重排：写入自定义顺序（仅影响本面板显示）。 */
+  private reorderNotebooks(srcId: string, targetId: string, zone: "before" | "after"): void {
+    if (srcId === targetId) return;
+    const displayed = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY)).map((n) => n.id);
+    const rest = displayed.filter((id) => id !== srcId);
+    let idx = rest.indexOf(targetId);
+    if (idx < 0) idx = rest.length - 1;
+    if (zone === "after") idx += 1;
+    rest.splice(idx, 0, srcId);
+    this.store.setManualOrder(NOTEBOOKS_KEY, rest);
+    this.render();
+  }
+
   /**
-   * 绑定拖放目标。
+   * 绑定文档拖放目标。
    * item 非空：目标是文档条目，上/下 30% 为排到其前/后，中间为移入其内。
-   * item 为空：目标是列头/分区头/列表空白/笔记本条目，落下 = 移动到 ctx 父级末尾。
+   * item 为空：目标是列表空白/空分区，落下 = 移动到 ctx 父级末尾。
    */
   private bindDropTarget(el: HTMLElement, ctx: ColumnCtx, item: DocItem | null): void {
     const zoneOf = (e: DragEvent): "before" | "after" | "into" => {
@@ -642,17 +935,18 @@ export class ColumnsNavApp {
     };
 
     const valid = (zone: string): boolean => {
-      const src = this.dragging;
-      if (!src) return false;
+      const d = this.dragging;
+      if (!d || d.kind !== "doc") return false;
+      const src = d.item;
       if (item) {
-        if (item.id === src.item.id) return false;
+        if (item.id === src.id) return false;
         // 不能移到自己的后代里（路径中含自身 id 即为后代）
-        if (item.path.includes(src.item.id)) return false;
+        if (item.path.includes(src.id)) return false;
         if (zone === "into") return true;
-        if (ctx.parentDoc && ctx.parentDoc.path.includes(src.item.id)) return false;
+        if (ctx.parentDoc && ctx.parentDoc.path.includes(src.id)) return false;
         return true;
       }
-      if (ctx.parentDoc && (ctx.parentDoc.id === src.item.id || ctx.parentDoc.path.includes(src.item.id))) return false;
+      if (ctx.parentDoc && (ctx.parentDoc.id === src.id || ctx.parentDoc.path.includes(src.id))) return false;
       return true;
     };
 
@@ -663,10 +957,10 @@ export class ColumnsNavApp {
       e.stopPropagation();
       e.dataTransfer!.dropEffect = "move";
       this.clearDropMarks();
-      el.classList.add(zone === "before" ? "cnav-drop-before" : zone === "after" ? "cnav-drop-after" : "cnav-drop-into");
+      el.classList.add(zone === "before" ? "zj-drop-before" : zone === "after" ? "zj-drop-after" : "zj-drop-into");
     });
     el.addEventListener("dragleave", () => {
-      el.classList.remove("cnav-drop-before", "cnav-drop-after", "cnav-drop-into");
+      el.classList.remove("zj-drop-before", "zj-drop-after", "zj-drop-into");
     });
     el.addEventListener("drop", (e) => {
       const zone = zoneOf(e);
@@ -674,8 +968,9 @@ export class ColumnsNavApp {
       e.preventDefault();
       e.stopPropagation();
       this.clearDropMarks();
-      const src = this.dragging!.item;
-      const fromKey = this.dragging!.fromKey;
+      const d = this.dragging as Extract<DragPayload, { kind: "doc" }>;
+      const src = d.item;
+      const fromKey = d.fromKey;
       this.dragging = null;
       if (item && zone === "into") {
         void this.dropInto(src, { key: item.id, box: item.box, parentDoc: item, title: item.title }, null);
@@ -687,7 +982,7 @@ export class ColumnsNavApp {
     });
   }
 
-  /** 移入某父级（列头/分区头/空白/条目中部/笔记本），跨父级时需确认。 */
+  /** 移入某父级（列表空白/条目中部/笔记本），跨父级时需确认。 */
   private async dropInto(src: DocItem, dest: ColumnCtx, position: string[] | null): Promise<void> {
     const sameParent = this.parentKeyOfPath(src) === dest.key;
     if (sameParent) {

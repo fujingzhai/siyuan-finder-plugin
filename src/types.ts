@@ -34,7 +34,7 @@ export type SortBy =
 
 export interface SortPref {
   by: SortBy;
-  /** custom 模式下的手动顺序（文档 id 列表） */
+  /** custom 模式下的手动顺序（id 列表，文档或笔记本） */
   manual?: string[];
 }
 
@@ -49,7 +49,7 @@ export interface StoreData {
   settings: Settings;
   /** key = 笔记本 id（第一层）、父文档 id（更深层）或 NOTEBOOKS_KEY（笔记本栏） */
   sortPrefs: Record<string, SortPref>;
-  /** 面板运行状态（上次选中的笔记本等） */
+  /** 面板运行状态（上次定位的笔记本等） */
   state: {
     lastNotebook?: string;
   };
@@ -58,11 +58,12 @@ export interface StoreData {
 /** 笔记本栏排序偏好的 key */
 export const NOTEBOOKS_KEY = "__notebooks__";
 
-/** 笔记本栏可用的排序方式（lsNotebooks 无时间字段，只有默认顺序与名称） */
-export const NOTEBOOK_SORTS: Array<{ by: string; label: string }> = [
+/** 笔记本栏可用的排序方式（lsNotebooks 无时间字段） */
+export const NOTEBOOK_SORTS: Array<{ by: SortBy; label: string }> = [
   { by: "doctree", label: "默认顺序" },
   { by: "nameAsc", label: "名称 A→Z" },
-  { by: "nameDesc", label: "名称 Z→A" }
+  { by: "nameDesc", label: "名称 Z→A" },
+  { by: "custom", label: "自定义（拖拽排序）" }
 ];
 
 export const SORT_LABELS: Record<SortBy, string> = {

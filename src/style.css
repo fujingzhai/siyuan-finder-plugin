@@ -357,15 +357,15 @@
 }
 
 /* ===== 预览面板 ===== */
+/* 弹性宽度：层级少时填满右侧剩余空间（与访达一致），层级多时保底 320px */
 .zj-preview {
-  width: 340px;
-  flex: 0 0 340px;
+  flex: 1 1 340px;
+  min-width: 320px;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border-right: 1px solid var(--b3-border-color);
-  background: var(--b3-theme-surface);
+  background: var(--b3-theme-background);
 }
 
 .zj-preview-head {
@@ -389,23 +389,40 @@
 }
 
 .zj-preview-doc {
-  flex: 1.5;
-  min-height: 80px;
+  flex: 1.6;
+  min-height: 100px;
+  position: relative;
   overflow: hidden;
   background: var(--b3-theme-background);
-  display: flex;
-  flex-direction: column;
 }
 
-/* 思源 Protyle 只读预览：缩小内边距以适配窄栏 */
-.zj-preview-doc .protyle {
+/* 双缓冲：新画面渲染完成（--live）前不可见，旧画面在其下保持显示 */
+.zj-preview-buf {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--b3-theme-background);
+  opacity: 0;
+}
+
+.zj-preview-buf--live {
+  opacity: 1;
+  transition: opacity 0.12s ease;
+}
+
+/* 思源 Protyle 只读预览：内容居中限宽，宽面板下不拉成长行 */
+.zj-preview-buf .protyle {
   min-height: 0;
   flex: 1;
 }
 
 .zj-preview-doc .protyle-wysiwyg {
-  padding: 8px 12px 24px !important;
+  padding: 12px 20px 32px !important;
   font-size: 13px;
+  max-width: 46em;
+  margin: 0 auto;
 }
 
 .zj-preview-loading {
@@ -419,11 +436,13 @@
   min-height: 90px;
   overflow-y: auto;
   border-top: 1px solid var(--b3-border-color);
-  padding: 4px 0 8px;
+  padding: 6px 0 10px;
 }
 
 .zj-info-section {
-  padding: 6px 12px 2px;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 8px 20px 2px;
 }
 
 .zj-info-caption {
@@ -442,10 +461,11 @@
 }
 
 .zj-meta-key {
-  flex: 0 0 44px;
+  flex: 0 0 52px;
   color: var(--b3-theme-on-surface-light);
 }
 
+/* 访达式信息行：值靠右对齐 */
 .zj-meta-val {
   flex: 1;
   min-width: 0;
@@ -453,6 +473,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: right;
 }
 
 .zj-chips {

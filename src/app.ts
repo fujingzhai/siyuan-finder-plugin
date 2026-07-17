@@ -53,6 +53,13 @@ export class HandscrollApp {
   private previewSeq = 0;
   private previewTimer = 0;
   private protyle: Protyle | null = null;
+  private pendingProtyle: Protyle | null = null;
+  private previewPanel: HTMLElement | null = null;
+  private previewHead: HTMLElement | null = null;
+  private previewDocHost: HTMLElement | null = null;
+  private previewInfoEl: HTMLElement | null = null;
+  private previewDocId: string | null = null;
+  private previewDocMtime = 0;
 
   constructor(root: HTMLElement, opts: { app: App; store: Store }) {
     this.root = root;
@@ -83,9 +90,15 @@ export class HandscrollApp {
 
   private destroyProtyle(): void {
     try {
-      this.protyle?.destroy();
+      this.pendingProtyle?.destroy();
     } catch {
       // 预览器可能已随 DOM 一起被回收
+    }
+    this.pendingProtyle = null;
+    try {
+      this.protyle?.destroy();
+    } catch {
+      // 同上
     }
     this.protyle = null;
   }
@@ -161,8 +174,6 @@ export class HandscrollApp {
     const wrap = this.root.querySelector<HTMLElement>(".zj-columns");
     const scrollLeft = wrap ? wrap.scrollLeft : 0;
 
-    // 预览器挂在即将被替换的 DOM 上，必须先销毁再重建
-    this.destroyProtyle();
     this.root.innerHTML = "";
     this.root.appendChild(this.buildToolbar());
 
@@ -173,7 +184,11 @@ export class HandscrollApp {
       columns.appendChild(this.buildChildColumn(i));
     }
     if (this.chain.length) {
-      columns.appendChild(this.buildPreviewPanel());
+      // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
+      columns.appendChild(this.ensurePreviewPanel());
+      this.updatePreview(this.chain[this.chain.length - 1]);
+    } else {
+      this.resetPreview();
     }
     this.root.appendChild(columns);
 
@@ -760,39 +775,111 @@ export class HandscrollApp {
 
   // ---------- 预览面板 ----------
 
-  /** 最右侧预览列：上半正文（思源只读渲染），下半元信息与反向链接。 */
-  private buildPreviewPanel(): HTMLElement {
-    const doc = this.chain[this.chain.length - 1];
+  /** 卷尾预览列：DOM 跨渲染常驻复用，只有切换文档时才重建内容，避免闪烁。 */
+  private ensurePreviewPanel(): HTMLElement {
+    if (this.previewPanel) return this.previewPanel;
     const panel = document.createElement("div");
     panel.className = "zj-preview";
     panel.innerHTML = `
-      <div class="zj-preview-head">
-        ${iconHTML(doc)}
-        <span class="zj-preview-title" title="${escapeHTML(doc.title)}">${escapeHTML(doc.title)}</span>
-        <span class="zj-tbtn" data-role="open" title="在编辑器中打开"><svg><use xlink:href="#iconFile"></use></svg></span>
-      </div>
-      <div class="zj-preview-doc"><div class="zj-preview-loading">加载预览…</div></div>
-      <div class="zj-preview-info"><div class="zj-preview-loading">读取信息…</div></div>`;
-    panel.querySelector("[data-role=open]")!.addEventListener("click", () => api.openDoc(this.app, doc.id));
-
-    const docEl = panel.querySelector(".zj-preview-doc") as HTMLElement;
-    const infoEl = panel.querySelector(".zj-preview-info") as HTMLElement;
-    const seq = ++this.previewSeq;
-    window.clearTimeout(this.previewTimer);
-    // 连续点击时防抖，避免每次点击都重建一个编辑器实例
-    this.previewTimer = window.setTimeout(() => {
-      void this.loadPreview(seq, doc, docEl, infoEl);
-    }, 200);
+      <div class="zj-preview-head"></div>
+      <div class="zj-preview-doc"></div>
+      <div class="zj-preview-info"></div>`;
+    this.previewPanel = panel;
+    this.previewHead = panel.querySelector(".zj-preview-head") as HTMLElement;
+    this.previewDocHost = panel.querySelector(".zj-preview-doc") as HTMLElement;
+    this.previewInfoEl = panel.querySelector(".zj-preview-info") as HTMLElement;
     return panel;
   }
 
-  private async loadPreview(seq: number, doc: DocItem, docEl: HTMLElement, infoEl: HTMLElement): Promise<void> {
-    if (seq !== this.previewSeq || this.destroyed || !docEl.isConnected) return;
-
+  private resetPreview(): void {
+    this.previewSeq += 1;
+    window.clearTimeout(this.previewTimer);
     this.destroyProtyle();
-    docEl.innerHTML = "";
+    this.previewDocId = null;
+    this.previewDocMtime = 0;
+    if (this.previewPanel) {
+      this.previewHead!.innerHTML = "";
+      this.previewDocHost!.innerHTML = "";
+      this.previewInfoEl!.innerHTML = "";
+    }
+  }
+
+  private updatePreview(doc: DocItem): void {
+    this.renderPreviewHead(doc);
+    // 同一篇且内容未变：什么都不做，重复 render 不会引起任何闪烁
+    if (doc.id === this.previewDocId && doc.mtime === this.previewDocMtime) return;
+    const isNewDoc = doc.id !== this.previewDocId;
+    this.previewDocId = doc.id;
+    this.previewDocMtime = doc.mtime;
+    const seq = ++this.previewSeq;
+    window.clearTimeout(this.previewTimer);
+    // 连续点击时防抖；同篇内容更新用更短的延迟
+    this.previewTimer = window.setTimeout(() => {
+      void this.loadPreview(seq, doc);
+    }, isNewDoc ? 160 : 60);
+  }
+
+  private renderPreviewHead(doc: DocItem): void {
+    const head = this.previewHead!;
+    head.innerHTML = `
+      ${iconHTML(doc)}
+      <span class="zj-preview-title" title="${escapeHTML(doc.title)}">${escapeHTML(doc.title)}</span>
+      <span class="zj-tbtn" data-role="open" title="在编辑器中打开"><svg><use xlink:href="#iconFile"></use></svg></span>`;
+    head.querySelector("[data-role=open]")!.addEventListener("click", () => api.openDoc(this.app, doc.id));
+  }
+
+  private async loadPreview(seq: number, doc: DocItem): Promise<void> {
+    if (seq !== this.previewSeq || this.destroyed || !this.previewDocHost) return;
+    const host = this.previewDocHost;
+
+    // 清掉上一次尚未上屏的缓冲
+    host.querySelectorAll(":scope > .zj-preview-buf:not(.zj-preview-buf--live)").forEach((el) => el.remove());
     try {
-      const p = new Protyle(this.app, docEl, {
+      this.pendingProtyle?.destroy();
+    } catch {
+      // 已随 DOM 回收
+    }
+    this.pendingProtyle = null;
+
+    // 双缓冲：新预览渲染完成后一次性顶替旧画面，期间旧画面保持可见
+    const buf = document.createElement("div");
+    buf.className = "zj-preview-buf";
+    host.appendChild(buf);
+
+    const oldProtyle = this.protyle;
+    let newP: Protyle | null = null;
+    let committed = false;
+    const commit = () => {
+      if (committed) return;
+      committed = true;
+      if (seq !== this.previewSeq || this.destroyed || !buf.isConnected) {
+        try {
+          newP?.destroy();
+        } catch {
+          // 忽略
+        }
+        if (this.pendingProtyle === newP) this.pendingProtyle = null;
+        buf.remove();
+        return;
+      }
+      Array.from(host.children).forEach((el) => {
+        if (el !== buf) el.remove();
+      });
+      try {
+        oldProtyle?.destroy();
+      } catch {
+        // 忽略
+      }
+      this.protyle = newP;
+      if (this.pendingProtyle === newP) this.pendingProtyle = null;
+      buf.classList.add("zj-preview-buf--live");
+      // 让通用的滚动位置保存/恢复机制覆盖预览正文
+      const content = buf.querySelector<HTMLElement>(".protyle-content");
+      if (content) content.dataset.scrollKey = "__preview_content__";
+    };
+
+    try {
+      newP = new Protyle(this.app, buf, {
         blockId: doc.id,
         action: ["cb-get-all"],
         render: {
@@ -801,24 +888,28 @@ export class HandscrollApp {
           gutter: false,
           breadcrumb: false,
           scroll: true
-        }
+        },
+        after: () => commit()
       });
-      p.protyle.disabled = true;
-      this.protyle = p;
+      newP.protyle.disabled = true;
+      this.pendingProtyle = newP;
+      // 兜底：极端情况下 after 不触发也要上屏
+      window.setTimeout(commit, 1500);
     } catch (err) {
-      docEl.innerHTML = `<div class="zj-preview-loading">预览失败：${escapeHTML((err as Error).message)}</div>`;
+      buf.innerHTML = `<div class="zj-preview-loading">预览失败：${escapeHTML((err as Error).message)}</div>`;
+      commit();
     }
 
     try {
       const [info, backs] = await Promise.all([api.getDocInfo(doc.id), api.getBacklinks(doc.id)]);
-      if (seq !== this.previewSeq || this.destroyed || !infoEl.isConnected) return;
-      infoEl.innerHTML = this.renderInfoHTML(doc, info, backs);
-      infoEl.querySelectorAll<HTMLElement>("[data-open-id]").forEach((el) => {
+      if (seq !== this.previewSeq || this.destroyed || !this.previewInfoEl) return;
+      this.previewInfoEl.innerHTML = this.renderInfoHTML(doc, info, backs);
+      this.previewInfoEl.querySelectorAll<HTMLElement>("[data-open-id]").forEach((el) => {
         el.addEventListener("click", () => api.openDoc(this.app, el.dataset.openId!));
       });
     } catch (err) {
-      if (seq !== this.previewSeq || this.destroyed || !infoEl.isConnected) return;
-      infoEl.innerHTML = `<div class="zj-preview-loading">信息读取失败：${escapeHTML((err as Error).message)}</div>`;
+      if (seq !== this.previewSeq || this.destroyed || !this.previewInfoEl) return;
+      this.previewInfoEl.innerHTML = `<div class="zj-preview-loading">信息读取失败：${escapeHTML((err as Error).message)}</div>`;
     }
   }
 
@@ -826,8 +917,7 @@ export class HandscrollApp {
     const metaRows = [
       ["创建", fmtTime(doc.ctime)],
       ["更新", fmtTime(doc.mtime)],
-      ["子文档", doc.subFileCount ? String(doc.subFileCount) : "无"],
-      ["被引用", info.refCount ? `${info.refCount} 次` : "无"]
+      ["子文档", doc.subFileCount ? String(doc.subFileCount) : "无"]
     ].map(([k, v]) => `<div class="zj-meta-row"><span class="zj-meta-key">${k}</span><span class="zj-meta-val">${escapeHTML(v)}</span></div>`).join("");
 
     const ial = info.ial || {};
@@ -856,7 +946,7 @@ export class HandscrollApp {
         ${chipsHTML}
       </div>
       <div class="zj-info-section">
-        <div class="zj-info-caption">反向链接${backs.linkRefsCount ? ` · ${backs.linkRefsCount}` : ""}</div>
+        <div class="zj-info-caption">反向链接（引用本篇的文档）${backs.docs.length ? ` · ${backs.docs.length} 篇 / 共 ${backs.linkRefsCount} 处` : ""}</div>
         ${backRows}
         ${mentions}
       </div>`;

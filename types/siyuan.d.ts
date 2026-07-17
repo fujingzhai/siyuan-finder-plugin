@@ -63,6 +63,7 @@ declare module "siyuan" {
       breadcrumb?: boolean;
       breadcrumbDocName?: boolean;
     };
+    after?: (protyle: Protyle) => void;
   }
 
   export class Protyle {

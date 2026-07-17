@@ -206,10 +206,7 @@ export class ColumnsNavApp {
     return bar;
   }
 
-  /**
-   * 顶层固定父子网格：左栏笔记本单元格跨越其全部一级笔记，右栏逐条常驻显示一级笔记。
-   * 结构与岁时记的“季度跨三个月”一致，不需要点击父级后再加载子级。
-   */
+  /** 顶层固定父子网格：父级跨行只负责对齐，视觉上仍保持轻量的分栏导航。 */
   private buildRootGrid(): HTMLElement {
     const pair = document.createElement("div");
     pair.className = "cnav-root-pair";
@@ -234,8 +231,9 @@ export class ColumnsNavApp {
     grid.dataset.scrollKey = ROOT_GRID_SCROLL_KEY;
 
     const notebookPref = this.store.sortPref(NOTEBOOKS_KEY);
+    const sortedNotebooks = sortNotebooks(shown, notebookPref.by);
     let row = 1;
-    for (const nb of sortNotebooks(shown, notebookPref.by)) {
+    for (const [notebookIndex, nb] of sortedNotebooks.entries()) {
       const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
       const items = sortItems(this.rootLists.get(nb.id) || [], this.store.sortPref(nb.id));
       const span = Math.max(1, items.length);
@@ -262,6 +260,14 @@ export class ColumnsNavApp {
         this.bindDropTarget(empty, ctx, null);
         grid.appendChild(empty);
       }
+
+      if (notebookIndex < sortedNotebooks.length - 1) {
+        const divider = document.createElement("div");
+        divider.className = "cnav-root-group-divider";
+        divider.style.gridRow = `${row} / span ${span}`;
+        divider.style.gridColumn = "1 / 3";
+        grid.appendChild(divider);
+      }
       row += span;
     }
 
@@ -286,11 +292,15 @@ export class ColumnsNavApp {
     if (nb.id === this.activeNotebook) el.classList.add("cnav-parent-cell--active");
     const pref = this.store.sortPref(ctx.key);
     el.innerHTML = `
-      ${notebookIconHTML(nb)}
-      <span class="cnav-item-title" title="${escapeHTML(nb.name)}">${escapeHTML(nb.name)}</span>
-      <span class="cnav-item-count">${count}</span>
-      <span class="cnav-cell-btn${pref.by === "doctree" ? "" : " cnav-cell-btn--on"}" data-role="sort" title="本组排序：${SORT_LABELS[pref.by]}"><svg><use xlink:href="#iconSort"></use></svg></span>
-      <span class="cnav-cell-btn" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档"><svg><use xlink:href="#iconAdd"></use></svg></span>`;
+      <span class="cnav-parent-row">
+        ${notebookIconHTML(nb)}
+        <span class="cnav-item-title" title="${escapeHTML(nb.name)}">${escapeHTML(nb.name)}</span>
+        <span class="cnav-item-count">${count}</span>
+        <span class="cnav-parent-actions">
+          <span class="cnav-cell-btn${pref.by === "doctree" ? "" : " cnav-cell-btn--on"}" data-role="sort" title="本组排序：${SORT_LABELS[pref.by]}"><svg><use xlink:href="#iconSort"></use></svg></span>
+          <span class="cnav-cell-btn" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档"><svg><use xlink:href="#iconAdd"></use></svg></span>
+        </span>
+      </span>`;
     el.addEventListener("click", () => this.locateNotebook(nb.id));
     el.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
       e.stopPropagation();

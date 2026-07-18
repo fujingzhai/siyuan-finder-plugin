@@ -41,7 +41,9 @@ export interface SortPref {
 export interface Settings {
   /** 面板显示哪些笔记本；空数组 = 显示全部打开的笔记本 */
   notebooks: string[];
-  /** 顶层栏位：默认让笔记本与全部一级笔记共同常驻；finder 只常驻笔记本栏 */
+  /** 每次启动思源时自动打开一次访达；用户本次手动关闭后不再重开 */
+  autoOpen: boolean;
+  /** 顶层栏位：默认只常驻笔记本栏；persistentRoots 让一级笔记也共同常驻 */
   rootMode: "persistentRoots" | "finder";
 }
 

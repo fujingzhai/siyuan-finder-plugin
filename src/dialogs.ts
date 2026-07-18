@@ -181,7 +181,7 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
   });
 }
 
-/** 设置对话框：栏位模式与显示哪些笔记本。保存后回调。 */
+/** 设置对话框：启动行为、栏位模式与显示哪些笔记本。保存后回调。 */
 export function openSettingsDialog(
   notebooks: NotebookInfo[],
   settings: Settings,
@@ -203,22 +203,31 @@ export function openSettingsDialog(
     width: "420px",
     content: `
       <div class="b3-dialog__content">
+        <div class="zj-settings-caption">启动行为</div>
+        <label class="b3-label zj-settings-option">
+          <input type="checkbox" class="b3-switch fn__flex-center" data-role="auto-open"
+            ${settings.autoOpen ? "checked" : ""}>
+          <span>
+            <strong>始终打开访达面板</strong>
+            <small>每次启动思源时自动打开一次；本次使用中手动关闭后不会再次打开。</small>
+          </span>
+        </label>
         <div class="zj-settings-caption">栏位模式</div>
         <div class="zj-settings-modes">
-          <label class="b3-label zj-settings-mode">
-            <input type="radio" name="zj-root-mode" value="persistentRoots"
-              ${settings.rootMode !== "finder" ? "checked" : ""}>
-            <span>
-              <strong>笔记本与一级笔记常驻</strong>
-              <small>适合用数量稳定的一级笔记统摄下级内容；前两栏始终完整显示。</small>
-            </span>
-          </label>
           <label class="b3-label zj-settings-mode">
             <input type="radio" name="zj-root-mode" value="finder"
               ${settings.rootMode === "finder" ? "checked" : ""}>
             <span>
               <strong>仅笔记本常驻</strong>
               <small>适合直接用较多笔记本统摄内容；选中笔记本后逐层向右展开。</small>
+            </span>
+          </label>
+          <label class="b3-label zj-settings-mode">
+            <input type="radio" name="zj-root-mode" value="persistentRoots"
+              ${settings.rootMode !== "finder" ? "checked" : ""}>
+            <span>
+              <strong>笔记本与一级笔记常驻</strong>
+              <small>适合用数量稳定的一级笔记统摄下级内容；前两栏始终完整显示。</small>
             </span>
           </label>
         </div>
@@ -239,9 +248,11 @@ export function openSettingsDialog(
       dialog.element.querySelectorAll<HTMLInputElement>("input[data-id]:checked")
     ).map((el) => el.dataset.id!);
     const rootMode = dialog.element.querySelector<HTMLInputElement>("input[name=zj-root-mode]:checked")?.value;
+    const autoOpen = dialog.element.querySelector<HTMLInputElement>("input[data-role=auto-open]")?.checked ?? true;
     onSave({
       // 全选视为“显示全部”，这样以后新建的笔记本会自动出现
       notebooks: checked.length === notebooks.length ? [] : checked,
+      autoOpen,
       rootMode: rootMode === "finder" ? "finder" : "persistentRoots"
     });
     dialog.destroy();

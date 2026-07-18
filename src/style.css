@@ -753,6 +753,7 @@
   gap: 6px;
 }
 
+.zj-settings-option,
 .zj-settings-mode {
   display: flex;
   align-items: flex-start;
@@ -763,10 +764,12 @@
   cursor: pointer;
 }
 
+.zj-settings-option input,
 .zj-settings-mode input {
   margin-top: 3px;
 }
 
+.zj-settings-option span,
 .zj-settings-mode span {
   display: flex;
   flex-direction: column;
@@ -774,12 +777,14 @@
   min-width: 0;
 }
 
+.zj-settings-option strong,
 .zj-settings-mode strong {
   font-size: 13px;
   font-weight: 500;
   color: var(--b3-theme-on-background);
 }
 
+.zj-settings-option small,
 .zj-settings-mode small {
   font-size: 11px;
   line-height: 1.45;

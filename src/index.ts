@@ -47,6 +47,8 @@ export default class FinderPlugin extends Plugin {
   store!: Store;
   private apps = new Set<FinderApp>();
   private refreshDebounce = 0;
+  private startupOpenTimer = 0;
+  private startupOpenHandled = false;
 
   private scheduleRefresh = (event: CustomEvent<IWebSocketData>): void => {
     if (!this.apps.size || !shouldRefreshForWs(event.detail?.cmd)) return;
@@ -103,9 +105,25 @@ export default class FinderPlugin extends Plugin {
     });
   }
 
+  /**
+   * 每次思源前端启动只处理一次自动打开。之后即使用户手动关闭页签，
+   * 也不监听、不重开，确保访达始终可以正常关闭。
+   */
+  onLayoutReady(): void {
+    if (this.startupOpenHandled) return;
+    this.startupOpenHandled = true;
+    if (!this.store.data.settings.autoOpen) return;
+    this.startupOpenTimer = window.setTimeout(() => {
+      this.startupOpenTimer = 0;
+      // 已由工作区恢复的访达页签会先完成挂载，无须再次聚焦或创建。
+      if (!this.apps.size) this.openPanel();
+    }, 0);
+  }
+
   onunload(): void {
     this.eventBus.off("ws-main", this.scheduleRefresh);
     window.clearTimeout(this.refreshDebounce);
+    window.clearTimeout(this.startupOpenTimer);
     void this.store?.flush();
     this.apps.forEach((app) => app.destroy());
     this.apps.clear();

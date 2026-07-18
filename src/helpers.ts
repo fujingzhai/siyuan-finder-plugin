@@ -3,6 +3,11 @@ export function shouldRefreshForWs(cmd?: string): boolean {
   return cmd !== "savePetalData";
 }
 
+/** 只有不存在可复用页签、且当前没有创建请求在途时才允许新建。 */
+export function shouldCreatePanel(openedCount: number, opening: boolean): boolean {
+  return openedCount === 0 && !opening;
+}
+
 /**
  * 只有显式请求（首次打开、方向键导航）才返回需要追随的元素。
  * 后台刷新传 false，避免 scrollIntoView 覆盖刚恢复的长列表滚动位置。

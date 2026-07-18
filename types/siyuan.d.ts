@@ -34,8 +34,21 @@ declare module "siyuan" {
       callback: () => void;
     }): HTMLElement;
     addCommand(options: { langKey: string; hotkey: string; callback: () => void }): void;
+    getOpenedTab(): Record<string, Custom[]>;
     loadData(storageName: string): Promise<unknown>;
     saveData(storageName: string, content: unknown): Promise<IWebSocketData>;
+  }
+
+  export interface Custom {
+    element: HTMLElement;
+    type: string;
+    tab: {
+      headElement: HTMLElement;
+      parent: {
+        switchTab(target: HTMLElement): void;
+      };
+      close(): void;
+    };
   }
 
   export interface IMenuItemOption {

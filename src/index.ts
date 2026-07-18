@@ -1,11 +1,16 @@
 import { Plugin, openTab } from "siyuan";
+import type { Custom } from "siyuan";
 import type { IWebSocketData } from "siyuan";
 import { FinderApp } from "./app";
-import { shouldRefreshForWs } from "./helpers";
+import { shouldCreatePanel, shouldRefreshForWs } from "./helpers";
 import { Store } from "./store";
 import "./style.css";
 
 const TAB_TYPE = "finder_tab";
+
+interface FinderTabHost extends Custom {
+  finderApp?: FinderApp;
+}
 
 const ICONS = `
 <symbol id="iconSyFinder" viewBox="0 0 32 32">
@@ -49,6 +54,9 @@ export default class FinderPlugin extends Plugin {
   private refreshDebounce = 0;
   private startupOpenTimer = 0;
   private startupOpenHandled = false;
+  private panelOpenPending = false;
+  private panelOpenTimer = 0;
+  private tabHosts = new Set<FinderTabHost>();
 
   private scheduleRefresh = (event: CustomEvent<IWebSocketData>): void => {
     if (!this.apps.size || !shouldRefreshForWs(event.detail?.cmd)) return;
@@ -65,7 +73,18 @@ export default class FinderPlugin extends Plugin {
     this.eventBus.on("ws-main", this.scheduleRefresh);
 
     const plugin = this;
-    const mountTab = (tab: { element: HTMLElement; finderApp?: FinderApp }) => {
+    const mountTab = (tab: FinderTabHost) => {
+      this.panelOpenPending = false;
+      window.clearTimeout(this.panelOpenTimer);
+
+      // 兼容旧版本遗留的重复页签和极快的连续点击：保留先打开的实例，立即收起新副本。
+      const existing = [...plugin.tabHosts].find((host) => host !== tab && host.element.isConnected);
+      if (existing) {
+        plugin.activateTab(existing);
+        window.requestAnimationFrame(() => tab.tab.close());
+        return;
+      }
+      plugin.tabHosts.add(tab);
       if (tab.finderApp) {
         plugin.apps.delete(tab.finderApp);
         tab.finderApp.destroy();
@@ -78,14 +97,16 @@ export default class FinderPlugin extends Plugin {
     this.addTab({
       type: TAB_TYPE,
       init() {
-        mountTab(this as unknown as { element: HTMLElement; finderApp?: FinderApp });
+        mountTab(this as unknown as FinderTabHost);
       },
       // 思源停用再启用插件时会保留已打开的自定义页签；主动重挂载，避免旧实例残留。
       update() {
-        mountTab(this as unknown as { element: HTMLElement; finderApp?: FinderApp });
+        mountTab(this as unknown as FinderTabHost);
       },
       destroy() {
-        const app = (this as unknown as { finderApp?: FinderApp }).finderApp;
+        const host = this as unknown as FinderTabHost;
+        plugin.tabHosts.delete(host);
+        const app = host.finderApp;
         if (app) plugin.apps.delete(app);
         app?.destroy();
       }
@@ -124,12 +145,43 @@ export default class FinderPlugin extends Plugin {
     this.eventBus.off("ws-main", this.scheduleRefresh);
     window.clearTimeout(this.refreshDebounce);
     window.clearTimeout(this.startupOpenTimer);
+    window.clearTimeout(this.panelOpenTimer);
     void this.store?.flush();
     this.apps.forEach((app) => app.destroy());
     this.apps.clear();
+    this.tabHosts.clear();
+  }
+
+  private openedPanelTabs(): FinderTabHost[] {
+    const tabs = new Set<FinderTabHost>();
+    this.tabHosts.forEach((tab) => tabs.add(tab));
+    Object.values(this.getOpenedTab()).flat().forEach((tab) => {
+      if (tab.type === TAB_TYPE) tabs.add(tab as FinderTabHost);
+    });
+    return [...tabs].filter((tab) => tab.element?.isConnected && tab.tab?.headElement?.isConnected);
+  }
+
+  private activateTab(tab: FinderTabHost): void {
+    tab.tab.parent.switchTab(tab.tab.headElement);
+  }
+
+  /** 激活唯一实例，并顺手清理旧版本可能遗留的重复页签。 */
+  private activateOpenedPanel(): boolean {
+    const [tab, ...duplicates] = this.openedPanelTabs();
+    if (!tab) return false;
+    duplicates.forEach((duplicate) => duplicate.tab.close());
+    this.activateTab(tab);
+    return true;
   }
 
   openPanel(): void {
+    const opened = this.openedPanelTabs();
+    if (opened.length) {
+      this.activateOpenedPanel();
+      return;
+    }
+    if (!shouldCreatePanel(opened.length, this.panelOpenPending)) return;
+    this.panelOpenPending = true;
     openTab({
       app: this.app,
       custom: {
@@ -138,5 +190,9 @@ export default class FinderPlugin extends Plugin {
         id: this.name + TAB_TYPE
       }
     });
+    window.clearTimeout(this.panelOpenTimer);
+    this.panelOpenTimer = window.setTimeout(() => {
+      this.panelOpenPending = false;
+    }, 1500);
   }
 }

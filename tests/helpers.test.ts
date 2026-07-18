@@ -6,6 +6,7 @@ import {
   moveIdToEnd,
   normalizeColumnMode,
   selectionRevealSelector,
+  shouldCreatePanel,
   shouldRefreshForWs,
   visibleDocumentLevel,
   validateDocTitle
@@ -15,6 +16,13 @@ test("plugin state saves do not trigger a document refresh", () => {
   assert.equal(shouldRefreshForWs("savePetalData"), false);
   assert.equal(shouldRefreshForWs("transactions"), true);
   assert.equal(shouldRefreshForWs(undefined), true);
+});
+
+test("panel creation is single-instance even while the first tab is mounting", () => {
+  assert.equal(shouldCreatePanel(0, false), true);
+  assert.equal(shouldCreatePanel(1, false), false);
+  assert.equal(shouldCreatePanel(0, true), false);
+  assert.equal(shouldCreatePanel(2, false), false);
 });
 
 test("background refresh never reveals the selected row", () => {

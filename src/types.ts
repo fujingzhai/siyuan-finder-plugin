@@ -45,8 +45,8 @@ export interface Settings {
   autoOpen: boolean;
   /** 顶层栏位：默认只常驻笔记本栏；persistentRoots 让一级笔记也共同常驻 */
   rootMode: "persistentRoots" | "finder";
-  /** 同时显示的展开文档栏数；0 = 不限制，1 = 聚焦浏览。 */
-  columnLimit: 0 | 1 | 2 | 3 | 4;
+  /** 栏位浏览方式：完整展开、全部层级共用一栏、或笔记本加一栏文档。 */
+  columnMode: "all" | "single" | "double";
 }
 
 export interface StoreData {

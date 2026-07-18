@@ -486,7 +486,7 @@
   transition: opacity 0.12s ease;
 }
 
-/* 思源 Protyle 只读预览：正文宽度始终跟随预览面板，不沿用思源默认固定阅读宽度。 */
+/* 思源 Protyle 内嵌编辑：正文宽度始终跟随预览面板，不沿用思源默认固定阅读宽度。 */
 .zj-preview-buf .protyle {
   min-height: 0;
   flex: 1;

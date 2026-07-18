@@ -1,6 +1,6 @@
 import type { Plugin } from "siyuan";
 import type { SortBy, SortPref, Settings, StoreData } from "./types";
-import { normalizeColumnLimit } from "./helpers";
+import { normalizeColumnMode } from "./helpers";
 
 const DATA_FILE = "finder.json";
 
@@ -15,7 +15,7 @@ const DEFAULT_DATA: StoreData = {
     notebooks: [],
     autoOpen: true,
     rootMode: "finder",
-    columnLimit: 0
+    columnMode: "all"
   },
   sortPrefs: {},
   state: {}
@@ -38,8 +38,10 @@ export class Store {
   }
 
   private apply(raw: Partial<StoreData>): void {
-    const settings = { ...DEFAULT_DATA.settings, ...(raw.settings || {}) };
-    settings.columnLimit = normalizeColumnLimit(settings.columnLimit);
+    const rawSettings = (raw.settings || {}) as Partial<Settings> & { columnLimit?: unknown };
+    const settings = { ...DEFAULT_DATA.settings, ...rawSettings };
+    settings.columnMode = normalizeColumnMode(rawSettings.columnMode, rawSettings.columnLimit);
+    delete (settings as Partial<Settings> & { columnLimit?: unknown }).columnLimit;
     this.data = {
       settings,
       sortPrefs: raw.sortPrefs || {},
@@ -97,7 +99,7 @@ export class Store {
 
   updateSettings(patch: Partial<Settings>): void {
     this.data.settings = { ...this.data.settings, ...patch };
-    this.data.settings.columnLimit = normalizeColumnLimit(this.data.settings.columnLimit);
+    this.data.settings.columnMode = normalizeColumnMode(this.data.settings.columnMode);
     this.save();
   }
 

@@ -9,11 +9,10 @@ import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
 import {
   isEdgeJumpShortcut,
-  keyboardDocumentLevel,
   moveIdToEnd,
   selectionRevealSelector,
   validateDocTitle,
-  visibleColumnStart
+  visibleDocumentLevel
 } from "./helpers";
 
 /** 一个文档列（或第二栏分区）的父级上下文 */
@@ -57,6 +56,11 @@ export class FinderApp {
   private dragging: DragPayload | null = null;
   /** 栏位被聚焦窗口暂时隐藏后，仍保留各自的纵向滚动位置。 */
   private columnScrollTops = new Map<string, number>();
+  /** 单栏聚焦是否已经从笔记本列表进入当前笔记本。 */
+  private singleColumnInsideNotebook = false;
+  /** 编辑预览时收到的 ws 更新，离开编辑器后才执行，避免打断光标。 */
+  private softRefreshPending = false;
+  private softRefreshTimer = 0;
   private destroyed = false;
   private loadSeq = 0;
   private selectionSeq = 0;
@@ -87,6 +91,7 @@ export class FinderApp {
     // 面板可聚焦：点击面板后即可用方向键导航（↑↓同栏移动，←→跨层级）
     this.root.tabIndex = 0;
     this.root.addEventListener("keydown", this.onKeyDown);
+    this.root.addEventListener("focusout", this.onFocusOut);
     this.root.innerHTML = `<div class="zj-loading">加载中…</div>`;
     // 首次打开时把记住的笔记本/文档带入可视区；后续后台刷新不得干预用户滚动。
     void this.fullRefresh(true);
@@ -94,11 +99,13 @@ export class FinderApp {
 
   destroy(): void {
     this.root.removeEventListener("keydown", this.onKeyDown);
+    this.root.removeEventListener("focusout", this.onFocusOut);
     this.destroyed = true;
     this.selectionSeq += 1;
     this.previewSeq += 1;
     window.clearTimeout(this.clickTimer);
     window.clearTimeout(this.previewTimer);
+    window.clearTimeout(this.softRefreshTimer);
     window.cancelAnimationFrame(this.previewInfoResizeFrame);
     this.previewInfoResizeObserver?.disconnect();
     this.previewInfoResizeObserver = null;
@@ -110,7 +117,33 @@ export class FinderApp {
   /** 外部（ws 事件）触发的软刷新：保留选中链与滚动位置。 */
   refreshSoft(): void {
     if (this.destroyed || this.dragging) return;
+    if (this.previewEditorFocused()) {
+      this.softRefreshPending = true;
+      return;
+    }
+    this.softRefreshPending = false;
     void this.fullRefresh();
+  }
+
+  private previewEditorFocused(): boolean {
+    const active = document.activeElement;
+    return !!active && !!this.previewDocHost?.contains(active);
+  }
+
+  /** 编辑器失焦后再补一次后台刷新；点击文档导航时会由导航动作主动取消。 */
+  private onFocusOut = (): void => {
+    if (!this.softRefreshPending) return;
+    window.clearTimeout(this.softRefreshTimer);
+    this.softRefreshTimer = window.setTimeout(() => {
+      if (!this.softRefreshPending || this.previewEditorFocused() || this.destroyed) return;
+      this.softRefreshPending = false;
+      void this.fullRefresh();
+    }, 180);
+  };
+
+  private cancelPendingSoftRefresh(): void {
+    this.softRefreshPending = false;
+    window.clearTimeout(this.softRefreshTimer);
   }
 
   private destroyProtyle(): void {
@@ -145,8 +178,8 @@ export class FinderApp {
     return this.store.data.settings.rootMode === "finder";
   }
 
-  private columnLimit(): number {
-    return this.store.data.settings.columnLimit;
+  private columnMode(): "all" | "single" | "double" {
+    return this.store.data.settings.columnMode;
   }
 
   private async fullRefresh(revealSelection = false): Promise<void> {
@@ -221,25 +254,40 @@ export class FinderApp {
 
     const columns = document.createElement("div");
     columns.className = "zj-columns";
-    const limit = this.columnLimit();
-    if (this.finderMode()) {
+    const mode = this.columnMode();
+    if (mode === "single") {
+      if (!this.singleColumnInsideNotebook && this.chain.length === 0) {
+        const column = this.buildNotebookColumn();
+        column.classList.add("zj-focus-col");
+        columns.appendChild(column);
+      } else {
+        const documentColumns: HTMLElement[] = [this.buildRootDocsColumn()];
+        for (let i = 0; i < this.childLists.length; i++) {
+          documentColumns.push(this.buildChildColumn(i));
+        }
+        const column = documentColumns[documentColumns.length - 1];
+        column.classList.add("zj-focus-col");
+        columns.appendChild(column);
+      }
+    } else if (mode === "double") {
       columns.appendChild(this.buildNotebookColumn());
       const documentColumns: HTMLElement[] = [this.buildRootDocsColumn()];
       for (let i = 0; i < this.childLists.length; i++) {
         documentColumns.push(this.buildChildColumn(i));
       }
-      const start = visibleColumnStart(documentColumns.length, limit);
-      documentColumns.slice(start).forEach((column) => {
-        if (limit === 1) column.classList.add("zj-focus-col");
-        columns.appendChild(column);
-      });
+      const column = documentColumns[documentColumns.length - 1];
+      column.classList.add("zj-focus-col");
+      columns.appendChild(column);
+    } else if (this.finderMode()) {
+      columns.appendChild(this.buildNotebookColumn());
+      columns.appendChild(this.buildRootDocsColumn());
+      for (let i = 0; i < this.childLists.length; i++) {
+        columns.appendChild(this.buildChildColumn(i));
+      }
     } else {
       columns.appendChild(this.buildRootGrid());
-      const start = visibleColumnStart(this.childLists.length, limit);
-      for (let i = start; i < this.childLists.length; i++) {
-        const column = this.buildChildColumn(i);
-        if (limit === 1) column.classList.add("zj-focus-col");
-        columns.appendChild(column);
+      for (let i = 0; i < this.childLists.length; i++) {
+        columns.appendChild(this.buildChildColumn(i));
       }
     }
     // 思源的父文档本身也有正文（不同于访达的文件夹），因此选中即预览，不分叶子与否
@@ -281,7 +329,14 @@ export class FinderApp {
       <span class="zj-tbtn" data-role="settings" title="设置"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
     btns.querySelector("[data-role=settings]")!.addEventListener("click", () => {
       openSettingsDialog(this.notebooks, this.store.data.settings, (patch) => {
+        const previousMode = this.columnMode();
         this.store.updateSettings(patch);
+        if (this.columnMode() !== previousMode) {
+          this.singleColumnInsideNotebook = false;
+          this.chain = [];
+          this.childLists = [];
+          this.resetPreview();
+        }
         void this.fullRefresh();
       });
     });
@@ -289,7 +344,12 @@ export class FinderApp {
     crumbs.className = "zj-crumbs";
     const nb = this.notebooks.find((n) => n.id === this.activeNotebook);
     const parts: string[] = [];
-    if (nb) {
+    if (this.columnMode() === "single") {
+      parts.push(`<button type="button" class="zj-crumb${!this.singleColumnInsideNotebook && this.chain.length === 0 ? " zj-crumb--current" : ""}" data-crumb-level="-2" title="返回笔记本列表">笔记本</button>`);
+      if (nb && (this.singleColumnInsideNotebook || this.chain.length > 0)) {
+        parts.push(`<button type="button" class="zj-crumb${this.chain.length === 0 ? " zj-crumb--current" : ""}" data-crumb-level="-1" title="返回笔记本根部">${escapeHTML(nb.name)}</button>`);
+      }
+    } else if (nb) {
       parts.push(`<button type="button" class="zj-crumb" data-crumb-level="-1" title="返回笔记本根部">${escapeHTML(nb.name)}</button>`);
     }
     if (parts.length) {
@@ -310,10 +370,21 @@ export class FinderApp {
 
   /** 面包屑既是层级提示，也是聚焦/栏位窗口模式下的返回导航。 */
   private navigateBreadcrumb(level: number): void {
+    this.cancelPendingSoftRefresh();
+    if (level < -1) {
+      this.selectionSeq += 1;
+      this.chain = [];
+      this.childLists = [];
+      this.singleColumnInsideNotebook = false;
+      this.resetPreview();
+      this.render(true);
+      return;
+    }
     if (level < 0) {
       this.selectionSeq += 1;
       this.chain = [];
       this.childLists = [];
+      this.singleColumnInsideNotebook = this.columnMode() === "single";
       this.resetPreview();
       this.render(true);
       return;
@@ -719,7 +790,7 @@ export class FinderApp {
   /** 某一层当前显示顺序的完整条目列表；第 0 层为第二栏全部分组按显示顺序拼接。 */
   private displayedColumn(level: number): DocItem[] {
     if (level === 0) {
-      if (this.finderMode()) {
+      if (this.finderMode() || this.columnMode() !== "all") {
         const nb = this.shownNotebooks().find((item) => item.id === this.activeNotebook);
         if (!nb) return [];
         const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
@@ -753,8 +824,9 @@ export class FinderApp {
     e.preventDefault();
     e.stopPropagation();
 
-    // 未选中任何文档时，方向键在第一栏（笔记本）上移动
-    if (this.chain.length === 0) {
+    const singleNotebookList = this.columnMode() === "single" && !this.singleColumnInsideNotebook;
+    // 未进入文档层级时，方向键在笔记本列表上移动。
+    if (this.chain.length === 0 && (this.columnMode() !== "single" || singleNotebookList)) {
       const shown = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY));
       if (!shown.length) return;
       if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -764,10 +836,16 @@ export class FinderApp {
           : (cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1));
         if (idx < 0 || idx >= shown.length) return;
         if (idx === cur) return;
-        this.locateNotebook(shown[idx].id, true);
+        if (singleNotebookList) this.focusNotebookInList(shown[idx].id, true);
+        else this.locateNotebook(shown[idx].id, true);
         return;
       }
       if (e.key === "ArrowRight") {
+        if (singleNotebookList) {
+          this.singleColumnInsideNotebook = true;
+          this.render(true);
+          return;
+        }
         const nb = shown.find((n) => n.id === this.activeNotebook) || shown[0];
         const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
         const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
@@ -776,10 +854,10 @@ export class FinderApp {
       return;
     }
 
-    const level = keyboardDocumentLevel(
+    const level = visibleDocumentLevel(
       this.chain.length,
       this.childLists.length,
-      this.columnLimit()
+      this.columnMode()
     );
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       const list = this.displayedColumn(level);
@@ -801,6 +879,9 @@ export class FinderApp {
         this.selectionSeq += 1;
         this.chain = [];
         this.childLists = [];
+        this.render(true);
+      } else if (this.columnMode() === "single" && this.singleColumnInsideNotebook) {
+        this.singleColumnInsideNotebook = false;
         this.render(true);
       }
       return;
@@ -837,12 +918,27 @@ export class FinderApp {
 
   // ---------- 交互 ----------
 
-  /** 点击笔记本定位父级并收起更深层列；访达模式同时换载第二栏。 */
-  private locateNotebook(id: string, revealSelection = false): void {
+  /** 单栏聚焦的笔记本列表只移动高亮；按 → 或单击后才进入该笔记本。 */
+  private focusNotebookInList(id: string, revealSelection = false): void {
+    this.cancelPendingSoftRefresh();
     this.selectionSeq += 1;
     this.activeNotebook = id;
     this.chain = [];
     this.childLists = [];
+    this.singleColumnInsideNotebook = false;
+    this.store.setLastNotebook(id);
+    if (this.finderMode()) void this.fullRefresh(revealSelection);
+    else this.render(revealSelection);
+  }
+
+  /** 点击笔记本定位父级并收起更深层列；访达模式同时换载第二栏。 */
+  private locateNotebook(id: string, revealSelection = false): void {
+    this.cancelPendingSoftRefresh();
+    this.selectionSeq += 1;
+    this.activeNotebook = id;
+    this.chain = [];
+    this.childLists = [];
+    this.singleColumnInsideNotebook = this.columnMode() === "single";
     this.store.setLastNotebook(id);
     if (this.finderMode()) {
       void this.fullRefresh(revealSelection);
@@ -852,6 +948,7 @@ export class FinderApp {
   }
 
   private async selectItem(level: number, item: DocItem, revealSelection = false): Promise<void> {
+    this.cancelPendingSoftRefresh();
     const seq = ++this.selectionSeq;
     this.chain = [...this.chain.slice(0, level), item];
     this.childLists = this.childLists.slice(0, level);
@@ -1282,7 +1379,6 @@ export class FinderApp {
         },
         after: () => commit()
       });
-      newP.protyle.disabled = true;
       this.pendingProtyle = newP;
       // 兜底：极端情况下 after 不触发也要上屏
       window.setTimeout(commit, 1500);

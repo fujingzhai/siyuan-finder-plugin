@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isEdgeJumpShortcut,
-  keyboardDocumentLevel,
   moveIdToEnd,
-  normalizeColumnLimit,
+  normalizeColumnMode,
   selectionRevealSelector,
   shouldRefreshForWs,
-  visibleColumnStart,
+  visibleDocumentLevel,
   validateDocTitle
 } from "../src/helpers.ts";
 
@@ -34,19 +33,17 @@ test("dropping on a parent background moves the item to the end", () => {
   assert.deepEqual(moveIdToEnd(["a", "b"], "c"), ["a", "b", "c"]);
 });
 
-test("column limits keep the newest document columns and preserve unlimited mode", () => {
-  assert.equal(normalizeColumnLimit(undefined), 0);
-  assert.equal(normalizeColumnLimit(0), 0);
-  assert.equal(normalizeColumnLimit(1), 1);
-  assert.equal(normalizeColumnLimit(4), 4);
-  assert.equal(normalizeColumnLimit(5), 0);
-  assert.equal(visibleColumnStart(8, 0), 0);
-  assert.equal(visibleColumnStart(8, 1), 7);
-  assert.equal(visibleColumnStart(8, 4), 4);
-  assert.equal(visibleColumnStart(2, 4), 0);
-  assert.equal(keyboardDocumentLevel(2, 2, 1), 2);
-  assert.equal(keyboardDocumentLevel(2, 1, 1), 1);
-  assert.equal(keyboardDocumentLevel(2, 2, 2), 1);
+test("column modes migrate legacy settings and follow the visible focused level", () => {
+  assert.equal(normalizeColumnMode(undefined, 0), "all");
+  assert.equal(normalizeColumnMode(undefined, 1), "double");
+  assert.equal(normalizeColumnMode(undefined, 2), "all");
+  assert.equal(normalizeColumnMode("single"), "single");
+  assert.equal(normalizeColumnMode("double"), "double");
+  assert.equal(normalizeColumnMode("invalid"), "all");
+  assert.equal(visibleDocumentLevel(0, 0, "single"), 0);
+  assert.equal(visibleDocumentLevel(2, 2, "single"), 2);
+  assert.equal(visibleDocumentLevel(2, 1, "double"), 1);
+  assert.equal(visibleDocumentLevel(2, 2, "all"), 1);
 });
 
 test("edge jump shortcut follows the current desktop platform", () => {

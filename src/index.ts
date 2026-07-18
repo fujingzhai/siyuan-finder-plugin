@@ -9,10 +9,11 @@ const TAB_TYPE = "finder_tab";
 
 const ICONS = `
 <symbol id="iconSyFinder" viewBox="0 0 32 32">
-  <rect x="3" y="3" width="26" height="26" rx="6.5" fill="#d23f31"/>
-  <path d="M17.7 3h4.8A6.5 6.5 0 0 1 29 9.5v13a6.5 6.5 0 0 1-6.5 6.5h-3.1c-.8-3.2-1.3-6.5-1.5-10h-3.4c-.8 0-1.2-.7-1-1.4.9-5.2 2.3-10.1 4.2-14.6Z" fill="#eceff1"/>
-  <g fill="#25282c"><rect x="9" y="11.5" width="2" height="4.5" rx="1"/><rect x="22" y="11.5" width="2" height="4.5" rx="1"/></g>
-  <path d="M8.5 20.5c3.3 3.5 9.8 3.9 14.5-.4" fill="none" stroke="#25282c" stroke-width="1.9" stroke-linecap="round"/>
+  <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="3" width="26" height="26" rx="6.5"/>
+    <path d="M17.8 3c-1.9 4.6-3.3 9.5-4.2 14.6-.1.8.3 1.4 1.1 1.4H18c.2 3.5.7 6.8 1.5 10"/>
+    <path d="M10 12.5v3M23 12.5v3M8.5 20.5c3.3 3.5 9.8 3.9 14.5-.4"/>
+  </g>
 </symbol>
 <symbol id="iconSySortTree" viewBox="0 0 32 32">
   <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">

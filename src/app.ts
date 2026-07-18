@@ -218,7 +218,9 @@ export class FinderApp {
     const tail = this.chain[this.chain.length - 1];
     if (tail) {
       // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
-      columns.appendChild(this.ensurePreviewPanel());
+      const preview = this.ensurePreviewPanel();
+      preview.classList.toggle("zj-preview--wide", this.chain.length <= 2);
+      columns.appendChild(preview);
       this.updatePreview(tail);
     } else {
       this.resetPreview();
@@ -278,7 +280,7 @@ export class FinderApp {
 
   /**
    * 顶层常驻的父子两栏：左为笔记本，右为其一级笔记，纵向对齐；
-   * 组与组之间用贯通两栏的留白间隔。底部是两栏各自的排序/新建工具条。
+   * 组与组之间用贯通两栏的留白间隔。顶部是两栏各自的排序/新建工具条。
    */
   private buildNotebookColumn(): HTMLElement {
     const col = document.createElement("div");
@@ -297,8 +299,8 @@ export class FinderApp {
       cell.classList.add("zj-nbcell--finder");
       list.appendChild(cell);
     }
-    col.appendChild(list);
     col.appendChild(this.buildNotebookFooter());
+    col.appendChild(list);
     return col;
   }
 
@@ -311,15 +313,15 @@ export class FinderApp {
       const empty = document.createElement("div");
       empty.className = "zj-list";
       empty.innerHTML = `<div class="zj-empty">（未选择笔记本）</div>`;
-      col.appendChild(empty);
       col.appendChild(this.buildRootDocsFooter());
+      col.appendChild(empty);
       return col;
     }
     const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
     const list = this.buildList(ctx, this.rootLists.get(nb.id) || [], 0, this.prefFor(ctx));
     list.dataset.scrollKey = `__root_docs_${nb.id}__`;
-    col.appendChild(list);
     col.appendChild(this.buildRootDocsFooter());
+    col.appendChild(list);
     return col;
   }
 
@@ -376,13 +378,12 @@ export class FinderApp {
     if (!shown.length) {
       grid.innerHTML = `<div class="zj-empty zj-root-grid-empty">没有可显示的笔记本，请在设置中勾选</div>`;
     }
-    pair.appendChild(grid);
-
     const footers = document.createElement("div");
     footers.className = "zj-root-footers";
     footers.appendChild(this.buildNotebookFooter());
     footers.appendChild(this.buildRootDocsFooter());
     pair.appendChild(footers);
+    pair.appendChild(grid);
     return pair;
   }
 
@@ -434,17 +435,17 @@ export class FinderApp {
     return el;
   }
 
-  /** 第一栏底部：笔记本排序 + 新建笔记本。 */
+  /** 第一栏顶部：笔记本排序 + 新建笔记本。 */
   private buildNotebookFooter(): HTMLElement {
     const footer = document.createElement("div");
     footer.className = "zj-footer zj-root-footer--notebooks";
     const pref = this.store.sortPref(NOTEBOOKS_KEY);
     const label = NOTEBOOK_SORTS.find((s) => s.by === pref.by)?.label || "跟随文档树";
     footer.innerHTML = `
-      <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="笔记本排序">
-        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg><span>${label}</span>
+      <button class="zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="笔记本排序：${label}">
+        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg>
       </button>
-      <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="新建笔记本">
+      <button class="zj-fbtn" data-role="add" title="新建笔记本">
         <svg><use xlink:href="#iconAdd"></use></svg>
       </button>`;
     footer.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
@@ -477,7 +478,7 @@ export class FinderApp {
     return footer;
   }
 
-  /** 第二栏底部：整栏统一的一级笔记排序 + 在当前定位笔记本根部新建文档。 */
+  /** 第二栏顶部：整栏统一的一级笔记排序 + 在当前定位笔记本根部新建文档。 */
   private buildRootDocsFooter(): HTMLElement {
     const footer = document.createElement("div");
     footer.className = "zj-footer zj-root-footer--docs";
@@ -489,10 +490,10 @@ export class FinderApp {
     }
     const pref = this.store.sortPref(ROOT_DOCS_KEY);
     footer.innerHTML = `
-      <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="本栏排序（对全部笔记本的一级笔记统一生效）">
-        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg><span>${SORT_LABELS[pref.by]}</span>
+      <button class="zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="本栏排序：${SORT_LABELS[pref.by]}（对全部笔记本的一级笔记统一生效）">
+        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg>
       </button>
-      <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档">
+      <button class="zj-fbtn" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档">
         <svg><use xlink:href="#iconAdd"></use></svg>
       </button>`;
     footer.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {
@@ -560,8 +561,8 @@ export class FinderApp {
 
     const list = this.buildList(ctx, this.childLists[level], level + 1);
     list.dataset.scrollKey = ctx.key;
-    col.appendChild(list);
     col.appendChild(this.buildFooter(ctx));
+    col.appendChild(list);
     return col;
   }
 
@@ -570,10 +571,10 @@ export class FinderApp {
     footer.className = "zj-footer";
     const pref = this.store.sortPref(ctx.key);
     footer.innerHTML = `
-      <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="本栏排序（每一栏可分别设置并记忆）">
-        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg><span>${SORT_LABELS[pref.by]}</span>
+      <button class="zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="本栏排序：${SORT_LABELS[pref.by]}（每一栏可分别设置并记忆）">
+        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg>
       </button>
-      <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="在本栏新建文档">
+      <button class="zj-fbtn" data-role="add" title="在本栏新建文档">
         <svg><use xlink:href="#iconAdd"></use></svg>
       </button>`;
     footer.querySelector("[data-role=sort]")!.addEventListener("click", (e) => {

@@ -2,7 +2,7 @@
   "name": "siyuan-finder-plugin",
   "author": "游夏",
   "url": "https://github.com/fujingzhai/siyuan-finder-plugin",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "minAppVersion": "3.6.0",
   "backends": [
     "windows",
@@ -19,8 +19,8 @@
     "zh_CN": "访达"
   },
   "description": {
-    "default": "A Finder-style column browser for SiYuan with configurable persistent columns, document preview, backlinks, and an interactive local graph. Per-column sorting with memory and full document/notebook management.",
-    "zh_CN": "思源笔记的访达式分栏浏览器：可选择笔记本与一级笔记共同常驻，或仅让笔记本常驻后逐层展开；预览面板包含正文、反向链接与交互式当前文档关系图。"
+    "default": "A Finder-style column browser for navigating and organizing SiYuan notebooks and documents, with a document preview at the right.",
+    "zh_CN": "思源笔记的分栏文件浏览器：以列视图方式浏览、整理笔记本与文档，右端附当前文档的预览面板。"
   },
   "readme": {
     "default": "README.md",

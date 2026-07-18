@@ -98,7 +98,8 @@
 
 .zj-col {
   width: 250px;
-  flex-shrink: 0;
+  /* 空间充足时保持正常栏宽；只有层级多到确实放不下时才参与收缩。 */
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--b3-border-color);
@@ -128,39 +129,16 @@
 
 /* ===== 顶层常驻父子两栏 ===== */
 .zj-root-pair {
-  --zj-notebook-width: 184px;
-  --zj-root-width: 280px;
+  /* 464px 时仍分别等于 184/280px；被迫收缩时两栏同比缩小，不会内部溢出。 */
+  --zj-notebook-width: 39.655%;
+  --zj-root-width: 60.345%;
   width: 464px;
-  flex: 0 0 464px;
+  flex: 0 1 464px;
   min-height: 0;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--b3-border-color);
   overflow: hidden;
-}
-
-/* 有预览时，所有导航栏共同分配预览之外的宽度；任何层级都不产生横向滚动。 */
-.zj-columns--preview > .zj-col {
-  width: auto;
-  min-width: 0;
-  flex: 1 1 0;
-}
-
-.zj-columns--preview > .zj-notebook-col {
-  flex-grow: 0.66;
-}
-
-.zj-columns--preview > .zj-root-pair {
-  --zj-notebook-width: 40%;
-  --zj-root-width: 60%;
-  width: auto;
-  min-width: 0;
-  flex: 2 1 0;
-}
-
-.zj-columns--preview > .zj-preview {
-  flex: 0 0 var(--zj-preview-share, 50%);
-  min-width: 0;
 }
 
 /* 父子两栏共用一条滚动轴；跨行对齐表达从属关系 */
@@ -421,10 +399,10 @@
 }
 
 /* ===== 预览面板 ===== */
-/* 深层时按剩余空间自适应，同时避免正文被压成窄条。 */
+/* 预览列只自然填满右侧剩余空间，不接受正文“70%”规则的影响。 */
 .zj-preview {
-  flex: 1 1 520px;
-  min-width: clamp(400px, 42vw, 560px);
+  flex: 1 1 340px;
+  min-width: 320px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -488,6 +466,13 @@
   font-size: 13px;
   max-width: 62em;
   margin: 0 auto;
+  box-sizing: border-box;
+}
+
+/* 一级、二级文档只放宽预览内部的正文；更深层级继续使用上面的自适应限宽。 */
+.zj-preview--shallow .zj-preview-doc .protyle-wysiwyg {
+  width: 70%;
+  max-width: none;
 }
 
 .zj-preview-loading {

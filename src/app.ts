@@ -214,15 +214,10 @@ export class FinderApp {
     // 思源的父文档本身也有正文（不同于访达的文件夹），因此选中即预览，不分叶子与否
     const tail = this.chain[this.chain.length - 1];
     if (tail) {
-      // 预览和全部导航栏始终共同收纳在面板宽度内。浅层优先给正文约 70%，
-      // 层级越深则逐步让出空间，但绝不通过横向滚动来容纳列。
-      const previewShare = this.chain.length <= 2
-        ? 70
-        : Math.max(38, 58 - (this.chain.length - 3) * 6);
-      columns.classList.add("zj-columns--preview");
-      columns.style.setProperty("--zj-preview-share", `${previewShare}%`);
       // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
       const preview = this.ensurePreviewPanel();
+      // “浅层约 70%”只描述预览内部的正文排版，绝不改变预览列本身的宽度。
+      preview.classList.toggle("zj-preview--shallow", this.chain.length <= 2);
       columns.appendChild(preview);
       this.updatePreview(tail);
     } else {

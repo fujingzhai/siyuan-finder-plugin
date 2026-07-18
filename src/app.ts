@@ -197,9 +197,6 @@ export class FinderApp {
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
       scrollTops.set(el.dataset.scrollKey!, el.scrollTop);
     });
-    const wrap = this.root.querySelector<HTMLElement>(".zj-columns");
-    const scrollLeft = wrap ? wrap.scrollLeft : 0;
-
     this.root.innerHTML = "";
     this.root.appendChild(this.buildToolbar());
 
@@ -217,9 +214,15 @@ export class FinderApp {
     // 思源的父文档本身也有正文（不同于访达的文件夹），因此选中即预览，不分叶子与否
     const tail = this.chain[this.chain.length - 1];
     if (tail) {
+      // 预览和全部导航栏始终共同收纳在面板宽度内。浅层优先给正文约 70%，
+      // 层级越深则逐步让出空间，但绝不通过横向滚动来容纳列。
+      const previewShare = this.chain.length <= 2
+        ? 70
+        : Math.max(38, 58 - (this.chain.length - 3) * 6);
+      columns.classList.add("zj-columns--preview");
+      columns.style.setProperty("--zj-preview-share", `${previewShare}%`);
       // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
       const preview = this.ensurePreviewPanel();
-      preview.classList.toggle("zj-preview--wide", this.chain.length <= 2);
       columns.appendChild(preview);
       this.updatePreview(tail);
     } else {
@@ -231,10 +234,6 @@ export class FinderApp {
       const st = scrollTops.get(el.dataset.scrollKey!);
       if (st !== undefined) el.scrollTop = st;
     });
-    columns.scrollLeft = scrollLeft;
-    if ((this.chain.length || this.childLists.length) && columns.scrollWidth > columns.clientWidth + scrollLeft) {
-      columns.scrollLeft = columns.scrollWidth;
-    }
     // 仅首次打开和方向键导航需要主动追随选中项。后台 ws 刷新必须尊重刚恢复的 scrollTop，
     // 否则长列表滚离当前选中项后，会被这里的 scrollIntoView 强行拉回顶部。
     const revealSelector = selectionRevealSelector(
@@ -280,7 +279,7 @@ export class FinderApp {
 
   /**
    * 顶层常驻的父子两栏：左为笔记本，右为其一级笔记，纵向对齐；
-   * 组与组之间用贯通两栏的留白间隔。顶部是两栏各自的排序/新建工具条。
+   * 组与组之间用贯通两栏的留白间隔。底部是两栏各自的排序/新建工具条。
    */
   private buildNotebookColumn(): HTMLElement {
     const col = document.createElement("div");
@@ -299,8 +298,8 @@ export class FinderApp {
       cell.classList.add("zj-nbcell--finder");
       list.appendChild(cell);
     }
-    col.appendChild(this.buildNotebookFooter());
     col.appendChild(list);
+    col.appendChild(this.buildNotebookFooter());
     return col;
   }
 
@@ -313,15 +312,15 @@ export class FinderApp {
       const empty = document.createElement("div");
       empty.className = "zj-list";
       empty.innerHTML = `<div class="zj-empty">（未选择笔记本）</div>`;
-      col.appendChild(this.buildRootDocsFooter());
       col.appendChild(empty);
+      col.appendChild(this.buildRootDocsFooter());
       return col;
     }
     const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
     const list = this.buildList(ctx, this.rootLists.get(nb.id) || [], 0, this.prefFor(ctx));
     list.dataset.scrollKey = `__root_docs_${nb.id}__`;
-    col.appendChild(this.buildRootDocsFooter());
     col.appendChild(list);
+    col.appendChild(this.buildRootDocsFooter());
     return col;
   }
 
@@ -382,8 +381,8 @@ export class FinderApp {
     footers.className = "zj-root-footers";
     footers.appendChild(this.buildNotebookFooter());
     footers.appendChild(this.buildRootDocsFooter());
-    pair.appendChild(footers);
     pair.appendChild(grid);
+    pair.appendChild(footers);
     return pair;
   }
 
@@ -561,8 +560,8 @@ export class FinderApp {
 
     const list = this.buildList(ctx, this.childLists[level], level + 1);
     list.dataset.scrollKey = ctx.key;
-    col.appendChild(this.buildFooter(ctx));
     col.appendChild(list);
+    col.appendChild(this.buildFooter(ctx));
     return col;
   }
 
@@ -1287,7 +1286,6 @@ export class FinderApp {
       : "";
     const graphSection = hasGraph
       ? `<div class="zj-info-section zj-graph-section">
-          <div class="zj-info-caption">关系图</div>
           <canvas class="zj-graph"></canvas>
         </div>`
       : "";

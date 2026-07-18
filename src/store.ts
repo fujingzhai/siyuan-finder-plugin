@@ -15,10 +15,11 @@ const DEFAULT_DATA: StoreData = {
     notebooks: [],
     autoOpen: true,
     rootMode: "finder",
-    columnMode: "all"
+    columnMode: "all",
+    showHeadings: false
   },
   sortPrefs: {},
-  state: {}
+  state: { columnWidths: {} }
 };
 
 export class Store {
@@ -45,7 +46,10 @@ export class Store {
     this.data = {
       settings,
       sortPrefs: raw.sortPrefs || {},
-      state: raw.state || {}
+      state: {
+        ...(raw.state || {}),
+        columnWidths: raw.state?.columnWidths || {}
+      }
     };
   }
 
@@ -120,6 +124,17 @@ export class Store {
 
   setLastNotebook(id: string): void {
     this.data.state.lastNotebook = id;
+    this.save();
+  }
+
+  columnWidth(key: string): number | undefined {
+    const value = this.data.state.columnWidths?.[key];
+    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  }
+
+  setColumnWidth(key: string, width: number): void {
+    const widths = this.data.state.columnWidths || (this.data.state.columnWidths = {});
+    widths[key] = Math.round(width);
     this.save();
   }
 }

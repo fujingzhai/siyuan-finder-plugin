@@ -190,8 +190,8 @@ export function openSettingsDialog(
   const showAll = settings.notebooks.length === 0;
   const columnModeOptions = [
     ["all", "逐栏展开（默认）"],
-    ["single", "单栏聚焦"],
-    ["double", "双栏聚焦"]
+    ["single", "单栏聚焦（树状）"],
+    ["double", "双栏聚焦（最近两层）"]
   ].map(([value, label]) =>
     `<option value="${value}" ${settings.columnMode === value ? "selected" : ""}>${label}</option>`
   ).join("");
@@ -219,14 +219,14 @@ export function openSettingsDialog(
             <small>每次启动思源时自动打开一次；本次使用中手动关闭后不会再次打开。</small>
           </span>
         </label>
-        <div class="zj-settings-caption">栏位模式</div>
+        <div class="zj-settings-caption">逐栏展开的常驻栏位</div>
         <div class="zj-settings-modes">
           <label class="b3-label zj-settings-mode">
             <input type="radio" name="zj-root-mode" value="finder"
               ${settings.rootMode === "finder" ? "checked" : ""}>
             <span>
               <strong>仅笔记本常驻</strong>
-              <small>适合直接用较多笔记本统摄内容；选中笔记本后逐层向右展开。</small>
+              <small>逐栏展开时保留笔记本栏，文档继续逐层向右展开。</small>
             </span>
           </label>
           <label class="b3-label zj-settings-mode">
@@ -234,7 +234,7 @@ export function openSettingsDialog(
               ${settings.rootMode !== "finder" ? "checked" : ""}>
             <span>
               <strong>笔记本与一级笔记常驻</strong>
-              <small>适合用数量稳定的一级笔记统摄下级内容；前两栏始终完整显示。</small>
+              <small>逐栏展开时让笔记本与一级笔记共同常驻。</small>
             </span>
           </label>
         </div>
@@ -242,9 +242,17 @@ export function openSettingsDialog(
         <label class="b3-label zj-settings-option zj-settings-select-row">
           <span>
             <strong>栏位显示</strong>
-            <small>逐栏展开沿用上方常驻模式；单栏共用一栏下钻；双栏常驻笔记本、右栏下钻。</small>
+            <small>逐栏展开保留全部；单栏同栏树状展开；双栏保留上一级与当前级。</small>
           </span>
           <select class="b3-select" data-role="column-mode">${columnModeOptions}</select>
+        </label>
+        <label class="b3-label zj-settings-option">
+          <input type="checkbox" class="b3-switch fn__flex-center" data-role="show-headings"
+            ${settings.showHeadings ? "checked" : ""}>
+          <span>
+            <strong>标题大纲栏</strong>
+            <small>在文档栏之后显示正文标题；选择标题时只预览该标题范围。默认关闭。</small>
+          </span>
         </label>
         <div class="zj-settings-caption">显示的笔记本</div>
         <div class="zj-settings-list">${rows}</div>
@@ -264,6 +272,7 @@ export function openSettingsDialog(
     ).map((el) => el.dataset.id!);
     const rootMode = dialog.element.querySelector<HTMLInputElement>("input[name=zj-root-mode]:checked")?.value;
     const autoOpen = dialog.element.querySelector<HTMLInputElement>("input[data-role=auto-open]")?.checked ?? true;
+    const showHeadings = dialog.element.querySelector<HTMLInputElement>("input[data-role=show-headings]")?.checked ?? false;
     const columnMode = (
       dialog.element.querySelector<HTMLSelectElement>("select[data-role=column-mode]")?.value || "all"
     ) as Settings["columnMode"];
@@ -271,6 +280,7 @@ export function openSettingsDialog(
       // 全选视为“显示全部”，这样以后新建的笔记本会自动出现
       notebooks: checked.length === notebooks.length ? [] : checked,
       autoOpen,
+      showHeadings,
       rootMode: rootMode === "finder" ? "finder" : "persistentRoots",
       columnMode
     });

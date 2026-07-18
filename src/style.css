@@ -122,6 +122,43 @@
   min-width: 0;
 }
 
+.zj--resizing,
+.zj--resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+/* 覆盖在现有细分隔线上，不额外占据布局宽度。 */
+.zj-col-resizer {
+  position: relative;
+  z-index: 8;
+  flex: 0 0 5px;
+  width: 5px;
+  margin: 0 -3px 0 -2px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.zj-col-resizer::after,
+.zj-root-pair-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: transparent;
+  transition: background-color 0.12s ease, width 0.12s ease;
+}
+
+.zj-col-resizer:hover::after,
+.zj-root-pair-resizer:hover::after,
+.zj--resizing .zj-col-resizer::after,
+.zj--resizing .zj-root-pair-resizer::after {
+  width: 2px;
+  background: var(--b3-theme-primary);
+}
+
 .zj-col {
   width: 250px;
   /* 空间充足时保持正常栏宽；只有层级多到确实放不下时才参与收缩。 */
@@ -179,6 +216,19 @@
   flex-direction: column;
   border-right: 1px solid var(--b3-border-color);
   overflow: hidden;
+  position: relative;
+}
+
+.zj-root-pair-resizer {
+  position: absolute;
+  z-index: 9;
+  top: 0;
+  bottom: 0;
+  left: var(--zj-notebook-width);
+  width: 5px;
+  transform: translateX(-3px);
+  cursor: col-resize;
+  touch-action: none;
 }
 
 /* 父子两栏共用一条滚动轴；跨行对齐表达从属关系 */
@@ -327,6 +377,17 @@
   opacity: 0.4;
 }
 
+/* 聚焦模式：当前文档留在同级列表中，子文档在其下作一层树状展开。 */
+.zj-focus-children {
+  margin: 0 4px 2px 19px;
+  padding-left: 6px;
+  border-left: 1px solid var(--b3-border-color);
+}
+
+.zj-item--tree-child {
+  padding-left: calc(8px + var(--zj-tree-depth, 1) * 4px);
+}
+
 /* 图标可点击更换：悬停样式与思源文档树一致（--b3-list-icon-hover），并轻微放大 */
 .zj-icon {
   flex-shrink: 0;
@@ -383,6 +444,16 @@
   color: var(--b3-theme-on-surface-light);
 }
 
+.zj-item-sub--action {
+  cursor: pointer;
+  border-radius: var(--b3-border-radius);
+}
+
+.zj-item-sub--action:hover {
+  color: var(--b3-theme-primary);
+  background: var(--b3-theme-primary-lightest);
+}
+
 .zj-item-count {
   font-size: 11px;
   color: var(--b3-theme-on-surface-light);
@@ -393,6 +464,83 @@
   width: 10px;
   height: 10px;
   fill: currentColor;
+}
+
+/* ===== 文档标题大纲栏（可选） ===== */
+.zj-heading-col {
+  width: 232px;
+  background: color-mix(in srgb, var(--b3-theme-surface) 28%, var(--b3-theme-background));
+}
+
+.zj-heading-list {
+  padding: 5px 5px 8px;
+}
+
+.zj-heading-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 2px 6px 2px calc(4px + var(--zj-heading-indent, 0) * 12px);
+  border-radius: var(--b3-border-radius);
+  color: var(--b3-theme-on-surface);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.zj-heading-item:hover {
+  background: var(--b3-list-hover);
+}
+
+.zj-heading-item--active {
+  background: var(--b3-theme-primary-lightest);
+  color: var(--b3-theme-primary);
+}
+
+.zj-heading-toggle {
+  width: 12px;
+  height: 18px;
+  flex: 0 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--b3-theme-on-surface-light);
+}
+
+.zj-heading-toggle svg {
+  width: 9px;
+  height: 9px;
+  fill: currentColor;
+}
+
+.zj-heading-toggle--empty {
+  opacity: 0;
+}
+
+.zj-heading-badge {
+  flex: 0 0 21px;
+  font-size: 9px;
+  line-height: 15px;
+  text-align: center;
+  border: 1px solid var(--b3-border-color);
+  border-radius: 4px;
+  color: var(--b3-theme-on-surface-light);
+  background: var(--b3-theme-background);
+  font-variant-numeric: tabular-nums;
+}
+
+.zj-heading-item--active .zj-heading-badge {
+  border-color: color-mix(in srgb, var(--b3-theme-primary) 40%, var(--b3-border-color));
+  color: var(--b3-theme-primary);
+}
+
+.zj-heading-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ===== 底部工具条（左排序 / 右新建，所有栏统一，轻量） ===== */
@@ -450,26 +598,6 @@
   background: var(--b3-theme-background);
 }
 
-.zj-preview-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 8px 7px 12px;
-  border-bottom: 1px solid var(--b3-border-color);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--b3-theme-on-surface);
-  flex-shrink: 0;
-}
-
-.zj-preview-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .zj-preview-doc {
   /* 正文吞掉信息区实际内容之外的全部空间，让分割线随信息量上下移动。 */
   flex: 1 1 auto;
@@ -508,6 +636,19 @@
   font-size: 13px;
   margin: 0 auto;
   box-sizing: border-box;
+}
+
+.zj-preview-scope-hidden {
+  display: none !important;
+}
+
+/* 标题范围没有独立文档元数据：只保留所选标题控制的可编辑正文。 */
+.zj-preview--heading .zj-preview-info {
+  display: none;
+}
+
+.zj-preview--heading .zj-preview-doc {
+  min-height: 0;
 }
 
 .zj-preview-loading {

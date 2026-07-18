@@ -46,19 +46,48 @@ export function normalizeColumnMode(value: unknown, legacyLimit?: unknown): Colu
   return Number(legacyLimit) === 1 ? "double" : "all";
 }
 
-/**
- * 聚焦浏览时，父文档的子级已经替换了当前可见栏，键盘也应在这栏中移动；
- * 其余模式仍以当前选中文档所在层为准。
- */
+/** 聚焦模式默认在当前选中文档所在层移动；显式浏览下一层由调用方覆盖。 */
 export function visibleDocumentLevel(
   chainLength: number,
-  childListCount: number,
+  _childListCount: number,
   mode: ColumnMode
 ): number {
-  if (mode !== "all" && childListCount === chainLength) {
-    return chainLength;
-  }
+  if (mode !== "all") return Math.max(0, chainLength - 1);
   return chainLength - 1;
+}
+
+/** 双栏聚焦只保留目标层及其紧邻的上一层；到根部时由界面补上笔记本栏。 */
+export function recentLevelWindow(rightLevel: number, columnCount: number): [number, number] {
+  if (columnCount <= 0) return [0, 0];
+  const right = Math.min(Math.max(0, rightLevel), columnCount - 1);
+  return [Math.max(0, right - 1), right + 1];
+}
+
+/** 拖动分栏线时维持两侧总宽，并同时尊重各自最小宽度。 */
+export function resizePair(
+  left: number,
+  right: number,
+  delta: number,
+  leftMin: number,
+  rightMin: number
+): [number, number] {
+  const total = left + right;
+  const nextLeft = Math.min(total - rightMin, Math.max(leftMin, left + delta));
+  return [nextLeft, total - nextLeft];
+}
+
+/** 标题控制范围：从自身开始，到下一个同级或更高层级标题之前结束。 */
+export function headingSectionBounds(levels: number[], selectedIndex: number): [number, number] {
+  if (selectedIndex < 0 || selectedIndex >= levels.length) return [-1, -1];
+  const selectedLevel = levels[selectedIndex];
+  let end = levels.length;
+  for (let index = selectedIndex + 1; index < levels.length; index++) {
+    if (levels[index] <= selectedLevel) {
+      end = index;
+      break;
+    }
+  }
+  return [selectedIndex, end];
 }
 
 type ArrowShortcutEvent = Pick<

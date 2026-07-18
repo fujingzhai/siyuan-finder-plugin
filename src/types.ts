@@ -22,6 +22,13 @@ export interface DocItem {
   nativeIndex: number;
 }
 
+/** 文档正文中的标题块；多级标题始终在同一栏以缩进树呈现。 */
+export interface HeadingItem {
+  id: string;
+  title: string;
+  level: number;
+}
+
 export type SortBy =
   | "doctree"
   | "nameAsc"
@@ -45,8 +52,10 @@ export interface Settings {
   autoOpen: boolean;
   /** 顶层栏位：默认只常驻笔记本栏；persistentRoots 让一级笔记也共同常驻 */
   rootMode: "persistentRoots" | "finder";
-  /** 栏位浏览方式：完整展开、全部层级共用一栏、或笔记本加一栏文档。 */
+  /** 栏位浏览方式：完整展开、同栏树状聚焦、或仅保留最近两个文档层级。 */
   columnMode: "all" | "single" | "double";
+  /** 将当前文档的标题大纲作为额外一栏；默认关闭。 */
+  showHeadings: boolean;
 }
 
 export interface StoreData {
@@ -56,6 +65,8 @@ export interface StoreData {
   /** 面板运行状态（上次定位的笔记本等） */
   state: {
     lastNotebook?: string;
+    /** 用户拖动后的栏宽偏好；key 区分模式、层级和栏位角色。 */
+    columnWidths?: Record<string, number>;
   };
 }
 

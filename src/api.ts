@@ -1,5 +1,5 @@
 import { App, fetchPost, openTab } from "siyuan";
-import type { DocItem, NotebookInfo } from "./types";
+import type { DocItem, HeadingItem, NotebookInfo } from "./types";
 
 function kernel<T>(url: string, data: Record<string, unknown>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -53,6 +53,19 @@ export async function countRootDocsByNotebook(): Promise<Map<string, number>> {
     stmt: "SELECT box, COUNT(*) AS count FROM blocks WHERE type = 'd' AND path NOT LIKE '/%/%' GROUP BY box"
   });
   return new Map((rows || []).map((row) => [row.box, Number(row.count) || 0]));
+}
+
+/** 当前文档的标题大纲；标题层级在界面中只做一栏树状缩进，不继续拆栏。 */
+export async function listHeadings(rootId: string): Promise<HeadingItem[]> {
+  if (!/^[0-9]{14}-[a-z0-9]{7}$/.test(rootId)) return [];
+  const rows = await kernel<Array<{ id: string; content: string; subtype: string }>>("/api/query/sql", {
+    stmt: `SELECT id, content, subtype FROM blocks WHERE root_id = '${rootId}' AND type = 'h' ORDER BY sort ASC`
+  });
+  return (rows || []).map((row) => ({
+    id: row.id,
+    title: row.content?.trim() || "未命名标题",
+    level: Math.min(6, Math.max(1, Number(row.subtype?.replace(/^h/, "")) || 1))
+  }));
 }
 
 export async function getHPathByID(id: string): Promise<string> {

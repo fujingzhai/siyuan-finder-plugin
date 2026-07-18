@@ -60,6 +60,8 @@ export class FinderApp {
   private previewHead: HTMLElement | null = null;
   private previewDocHost: HTMLElement | null = null;
   private previewInfoEl: HTMLElement | null = null;
+  private previewInfoResizeObserver: ResizeObserver | null = null;
+  private previewInfoResizeFrame = 0;
   private previewDocId: string | null = null;
   private previewDocMtime = 0;
 
@@ -86,6 +88,9 @@ export class FinderApp {
     this.previewSeq += 1;
     window.clearTimeout(this.clickTimer);
     window.clearTimeout(this.previewTimer);
+    window.cancelAnimationFrame(this.previewInfoResizeFrame);
+    this.previewInfoResizeObserver?.disconnect();
+    this.previewInfoResizeObserver = null;
     this.destroyGraph();
     this.destroyProtyle();
     this.root.innerHTML = "";
@@ -1082,12 +1087,43 @@ export class FinderApp {
     this.destroyProtyle();
     this.previewDocId = null;
     this.previewDocMtime = 0;
+    window.cancelAnimationFrame(this.previewInfoResizeFrame);
+    this.previewInfoResizeObserver?.disconnect();
+    this.previewInfoResizeObserver = null;
     if (this.previewPanel) {
       this.destroyGraph();
       this.previewHead!.innerHTML = "";
       this.previewDocHost!.innerHTML = "";
       this.previewInfoEl!.innerHTML = "";
+      this.previewInfoEl!.style.removeProperty("height");
     }
+  }
+
+  /**
+   * 信息区按真实内容高度推动分割线；ResizeObserver 同时覆盖关系图画布二次定高。
+   * CSS 的 max-height 负责截住过长反链，此处只提供未截断前的自然高度。
+   */
+  private bindPreviewInfoHeight(): void {
+    window.cancelAnimationFrame(this.previewInfoResizeFrame);
+    this.previewInfoResizeObserver?.disconnect();
+    this.previewInfoResizeObserver = null;
+    const info = this.previewInfoEl;
+    const content = info?.firstElementChild as HTMLElement | null;
+    if (!info || !content) return;
+
+    const update = (): void => {
+      window.cancelAnimationFrame(this.previewInfoResizeFrame);
+      this.previewInfoResizeFrame = window.requestAnimationFrame(() => {
+        if (this.destroyed || !content.isConnected || this.previewInfoEl !== info) return;
+        const style = getComputedStyle(info);
+        const chrome = [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]
+          .reduce((sum, value) => sum + (Number.parseFloat(value) || 0), 0);
+        info.style.height = `${Math.max(90, Math.ceil(content.scrollHeight + chrome))}px`;
+      });
+    };
+    this.previewInfoResizeObserver = new ResizeObserver(update);
+    this.previewInfoResizeObserver.observe(content);
+    update();
   }
 
   private updatePreview(doc: DocItem): void {
@@ -1205,10 +1241,12 @@ export class FinderApp {
           drawLocalGraph(canvas, graph.nodes, graph.links, doc.id, (id) => api.openDoc(this.app, id));
         }
       }
+      this.bindPreviewInfoHeight();
     } catch (err) {
       if (seq !== this.previewSeq || this.destroyed || !this.previewInfoEl) return;
       this.destroyGraph();
       this.previewInfoEl.innerHTML = `<div class="zj-preview-loading">信息读取失败：${escapeHTML((err as Error).message)}</div>`;
+      this.bindPreviewInfoHeight();
     }
   }
 

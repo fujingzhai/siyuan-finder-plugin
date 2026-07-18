@@ -432,8 +432,9 @@
 }
 
 .zj-preview-doc {
-  flex: 1.6;
-  min-height: 100px;
+  /* 正文吞掉信息区实际内容之外的全部空间，让分割线随信息量上下移动。 */
+  flex: 1 1 auto;
+  min-height: 180px;
   position: relative;
   overflow: hidden;
   background: var(--b3-theme-background);
@@ -475,8 +476,14 @@
 }
 
 .zj-preview-info {
-  flex: 1;
+  /*
+   * 少量信息按内容自然收缩并贴底；反链很多时最多占预览列的 46%（且不超过 440px），
+   * 超出的内容只在本区滚动，不能继续挤压上方正文。
+   */
+  /* 达到上限前不允许 flex 算法压缩内容；真正超限时再由 max-height + overflow 接管。 */
+  flex: 0 0 auto;
   min-height: 90px;
+  max-height: min(46%, 440px);
   overflow-y: auto;
   border-top: 1px solid var(--b3-border-color);
   padding: 6px 0 10px;

@@ -134,8 +134,16 @@
 }
 
 /* 仅笔记本常驻的访达模式：第一栏窄、当前笔记本的一级笔记作为普通第二栏。 */
-.zj-notebook-col {
+.zj-col.zj-notebook-col {
   width: 184px;
+  border-right: none !important;
+  border-inline-end: none !important;
+  box-shadow: none !important;
+}
+
+.zj-notebook-col + .zj-col {
+  border-left: none !important;
+  border-inline-start: none !important;
 }
 
 .zj-root-docs-col {
@@ -152,10 +160,11 @@
   padding-right: 0;
 }
 
-.zj-nbcell--finder {
+.zj-nbcell.zj-nbcell--finder {
   min-height: 32px;
   align-items: center;
-  border-right: 0;
+  border-right: none !important;
+  border-inline-end: none !important;
 }
 
 /* ===== 顶层常驻父子两栏 ===== */

@@ -9,6 +9,7 @@ import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
 import {
   isEdgeJumpShortcut,
+  isSettingsShortcut,
   moveIdToEnd,
   selectionRevealSelector,
   validateDocTitle,
@@ -91,7 +92,9 @@ export class FinderApp {
     // 面板可聚焦：点击面板后即可用方向键导航（↑↓同栏移动，←→跨层级）
     this.root.tabIndex = 0;
     this.root.addEventListener("keydown", this.onKeyDown);
+    this.root.addEventListener("pointerdown", this.focusPanel);
     this.root.addEventListener("focusout", this.onFocusOut);
+    document.addEventListener("keydown", this.onSettingsKeyDown, true);
     this.root.innerHTML = `<div class="zj-loading">加载中…</div>`;
     // 首次打开时把记住的笔记本/文档带入可视区；后续后台刷新不得干预用户滚动。
     void this.fullRefresh(true);
@@ -99,7 +102,9 @@ export class FinderApp {
 
   destroy(): void {
     this.root.removeEventListener("keydown", this.onKeyDown);
+    this.root.removeEventListener("pointerdown", this.focusPanel);
     this.root.removeEventListener("focusout", this.onFocusOut);
+    document.removeEventListener("keydown", this.onSettingsKeyDown, true);
     this.destroyed = true;
     this.selectionSeq += 1;
     this.previewSeq += 1;
@@ -181,6 +186,14 @@ export class FinderApp {
   private columnMode(): "all" | "single" | "double" {
     return this.store.data.settings.columnMode;
   }
+
+  /** 点击面板空白或列表后让单键快捷键立即可用；正文和表单继续保留自己的输入焦点。 */
+  private focusPanel = (event: PointerEvent): void => {
+    const target = event.target as HTMLElement;
+    if (!target.closest("input, textarea, select, [contenteditable=true]")) {
+      this.root.focus({ preventScroll: true });
+    }
+  };
 
   private async fullRefresh(revealSelection = false): Promise<void> {
     const seq = ++this.loadSeq;
@@ -326,20 +339,8 @@ export class FinderApp {
     const btns = document.createElement("div");
     btns.className = "zj-toolbar-btns";
     btns.innerHTML = `
-      <span class="zj-tbtn" data-role="settings" title="设置"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
-    btns.querySelector("[data-role=settings]")!.addEventListener("click", () => {
-      openSettingsDialog(this.notebooks, this.store.data.settings, (patch) => {
-        const previousMode = this.columnMode();
-        this.store.updateSettings(patch);
-        if (this.columnMode() !== previousMode) {
-          this.singleColumnInsideNotebook = false;
-          this.chain = [];
-          this.childLists = [];
-          this.resetPreview();
-        }
-        void this.fullRefresh();
-      });
-    });
+      <span class="zj-tbtn" data-role="settings" title="设置（S）"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
+    btns.querySelector("[data-role=settings]")!.addEventListener("click", this.openSettings);
     const crumbs = document.createElement("div");
     crumbs.className = "zj-crumbs";
     const nb = this.notebooks.find((n) => n.id === this.activeNotebook);
@@ -891,6 +892,33 @@ export class FinderApp {
     if (nextList.length) {
       void this.selectItem(this.chain.length, nextList[0], true);
     }
+  };
+
+  /** 与岁时记一致：当前页签可见即可按 S；所有编辑区和对话框都优先保留正常输入。 */
+  private onSettingsKeyDown = (event: KeyboardEvent): void => {
+    const bounds = this.root.getBoundingClientRect();
+    if (!this.root.isConnected || bounds.width <= 0 || bounds.height <= 0 || !isSettingsShortcut(event)) return;
+    const editorSelector = "input, textarea, select, [contenteditable=true], .b3-dialog";
+    const target = event.target as HTMLElement;
+    if (document.querySelector(".b3-dialog")) return;
+    if (target.closest(editorSelector) || (document.activeElement as HTMLElement | null)?.closest(editorSelector)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.openSettings();
+  };
+
+  private openSettings = (): void => {
+    openSettingsDialog(this.notebooks, this.store.data.settings, (patch) => {
+      const previousMode = this.columnMode();
+      this.store.updateSettings(patch);
+      if (this.columnMode() !== previousMode) {
+        this.singleColumnInsideNotebook = false;
+        this.chain = [];
+        this.childLists = [];
+        this.resetPreview();
+      }
+      void this.fullRefresh();
+    });
   };
 
   /** 点击的即时选中反馈：仅同栏内换高亮，等待真正的展开渲染。 */

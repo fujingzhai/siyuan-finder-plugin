@@ -61,6 +61,22 @@ type ArrowShortcutEvent = Pick<
   "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"
 >;
 
+type SettingsShortcutEvent = Pick<
+  KeyboardEvent,
+  "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "isComposing"
+>;
+
+/** 面板内的单键设置入口；编辑状态由调用方依据事件目标排除。 */
+export function isSettingsShortcut(event: SettingsShortcutEvent): boolean {
+  return event.key.toLowerCase() === "s"
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.altKey
+    && !event.shiftKey
+    && !event.repeat
+    && !event.isComposing;
+}
+
 /**
  * 当前栏首尾跳转：macOS 使用 Command，Windows/Linux 使用 Ctrl。
  * 排除其他修饰键，避免吞掉思源或系统已有的组合快捷键。

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isEdgeJumpShortcut,
+  isSettingsShortcut,
   moveIdToEnd,
   normalizeColumnMode,
   selectionRevealSelector,
@@ -55,4 +56,22 @@ test("edge jump shortcut follows the current desktop platform", () => {
   assert.equal(isEdgeJumpShortcut({ ...plain, metaKey: true }, "Win32"), false);
   assert.equal(isEdgeJumpShortcut({ ...plain, ctrlKey: true, shiftKey: true }, "Win32"), false);
   assert.equal(isEdgeJumpShortcut({ ...plain, key: "ArrowLeft", metaKey: true }, "MacIntel"), false);
+});
+
+test("settings shortcut accepts plain S only", () => {
+  const plain = {
+    key: "s",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    isComposing: false
+  };
+  assert.equal(isSettingsShortcut(plain), true);
+  assert.equal(isSettingsShortcut({ ...plain, key: "S" }), true);
+  assert.equal(isSettingsShortcut({ ...plain, shiftKey: true }), false);
+  assert.equal(isSettingsShortcut({ ...plain, metaKey: true }), false);
+  assert.equal(isSettingsShortcut({ ...plain, repeat: true }), false);
+  assert.equal(isSettingsShortcut({ ...plain, isComposing: true }), false);
 });

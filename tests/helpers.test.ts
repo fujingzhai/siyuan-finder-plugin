@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   headingSectionBounds,
+  headingAncestorIds,
+  headingTreeDepths,
   isEdgeJumpShortcut,
   isSettingsShortcut,
   moveIdToEnd,
+  nextExpandedColumnLevel,
   normalizeColumnMode,
-  recentLevelWindow,
   resizePair,
   selectionRevealSelector,
   shouldCreatePanel,
@@ -47,24 +49,14 @@ test("dropping on a parent background moves the item to the end", () => {
 
 test("column modes migrate legacy settings and follow the visible focused level", () => {
   assert.equal(normalizeColumnMode(undefined, 0), "all");
-  assert.equal(normalizeColumnMode(undefined, 1), "double");
+  assert.equal(normalizeColumnMode(undefined, 1), "all");
   assert.equal(normalizeColumnMode(undefined, 2), "all");
   assert.equal(normalizeColumnMode("single"), "single");
-  assert.equal(normalizeColumnMode("double"), "double");
+  assert.equal(normalizeColumnMode("double"), "all");
   assert.equal(normalizeColumnMode("invalid"), "all");
   assert.equal(visibleDocumentLevel(0, 0, "single"), 0);
   assert.equal(visibleDocumentLevel(2, 2, "single"), 1);
-  assert.equal(visibleDocumentLevel(2, 1, "double"), 1);
-  assert.equal(visibleDocumentLevel(2, 2, "double"), 1);
   assert.equal(visibleDocumentLevel(2, 2, "all"), 1);
-});
-
-test("double focus keeps only the immediately previous and current document levels", () => {
-  assert.deepEqual(recentLevelWindow(0, 1), [0, 1]);
-  assert.deepEqual(recentLevelWindow(0, 6), [0, 1]);
-  assert.deepEqual(recentLevelWindow(1, 6), [0, 2]);
-  assert.deepEqual(recentLevelWindow(4, 6), [3, 5]);
-  assert.deepEqual(recentLevelWindow(99, 6), [4, 6]);
 });
 
 test("splitter preserves the pair width and clamps both sides", () => {
@@ -73,10 +65,30 @@ test("splitter preserves the pair width and clamps both sides", () => {
   assert.deepEqual(resizePair(280, 720, -999, 140, 320), [140, 860]);
 });
 
+test("expand mode opens a new column only for an inline branch", () => {
+  assert.equal(nextExpandedColumnLevel(0, 1, true, true), 1);
+  assert.equal(nextExpandedColumnLevel(0, 1, true, false), 0);
+  assert.equal(nextExpandedColumnLevel(2, 2, false, false), 2);
+  assert.equal(nextExpandedColumnLevel(3, 1, false, true), 1);
+});
+
 test("heading preview ends at the next peer or ancestor heading", () => {
   assert.deepEqual(headingSectionBounds([1, 7, 2, 7, 3, 7, 2, 7, 1], 2), [2, 6]);
   assert.deepEqual(headingSectionBounds([1, 7, 2, 7, 3, 7, 2, 7, 1], 4), [4, 6]);
   assert.deepEqual(headingSectionBounds([1, 7, 2], 0), [0, 3]);
+});
+
+test("heading tree derives structure without assuming an H1 root", () => {
+  const headings = [
+    { id: "a", level: 2 },
+    { id: "b", level: 3 },
+    { id: "c", level: 5 },
+    { id: "d", level: 3 },
+    { id: "e", level: 2 }
+  ];
+  assert.deepEqual(headingTreeDepths(headings), [0, 1, 2, 1, 0]);
+  assert.deepEqual(headingAncestorIds(headings, "c"), ["a", "b", "c"]);
+  assert.deepEqual(headingAncestorIds(headings, "d"), ["a", "d"]);
 });
 
 test("edge jump shortcut follows the current desktop platform", () => {

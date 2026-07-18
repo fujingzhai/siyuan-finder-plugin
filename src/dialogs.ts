@@ -189,9 +189,8 @@ export function openSettingsDialog(
 ): void {
   const showAll = settings.notebooks.length === 0;
   const columnModeOptions = [
-    ["all", "逐栏展开（默认）"],
-    ["single", "单栏聚焦（树状）"],
-    ["double", "双栏聚焦（最近两层）"]
+    ["all", "展开模式（默认）"],
+    ["single", "聚焦模式"]
   ].map(([value, label]) =>
     `<option value="${value}" ${settings.columnMode === value ? "selected" : ""}>${label}</option>`
   ).join("");
@@ -219,14 +218,14 @@ export function openSettingsDialog(
             <small>每次启动思源时自动打开一次；本次使用中手动关闭后不会再次打开。</small>
           </span>
         </label>
-        <div class="zj-settings-caption">逐栏展开的常驻栏位</div>
+        <div class="zj-settings-caption">展开模式的常驻栏位</div>
         <div class="zj-settings-modes">
           <label class="b3-label zj-settings-mode">
             <input type="radio" name="zj-root-mode" value="finder"
               ${settings.rootMode === "finder" ? "checked" : ""}>
             <span>
               <strong>仅笔记本常驻</strong>
-              <small>逐栏展开时保留笔记本栏，文档继续逐层向右展开。</small>
+              <small>展开时保留笔记本栏，文档继续逐层向右展开。</small>
             </span>
           </label>
           <label class="b3-label zj-settings-mode">
@@ -234,7 +233,7 @@ export function openSettingsDialog(
               ${settings.rootMode !== "finder" ? "checked" : ""}>
             <span>
               <strong>笔记本与一级笔记常驻</strong>
-              <small>逐栏展开时让笔记本与一级笔记共同常驻。</small>
+              <small>展开时让笔记本与一级笔记共同常驻。</small>
             </span>
           </label>
         </div>
@@ -242,9 +241,17 @@ export function openSettingsDialog(
         <label class="b3-label zj-settings-option zj-settings-select-row">
           <span>
             <strong>栏位显示</strong>
-            <small>逐栏展开保留全部；单栏同栏树状展开；双栏保留上一级与当前级。</small>
+            <small>展开模式保留层级上下文；聚焦模式只保留当前一栏。</small>
           </span>
           <select class="b3-select" data-role="column-mode">${columnModeOptions}</select>
+        </label>
+        <label class="b3-label zj-settings-option">
+          <input type="checkbox" class="b3-switch fn__flex-center" data-role="fit-all-columns"
+            ${settings.fitAllColumns ? "checked" : ""}>
+          <span>
+            <strong>整面板显示全部栏位</strong>
+            <small>默认开启并自动收纳；关闭后导航栏保持宽度、可横向滚动，预览始终固定在右侧。</small>
+          </span>
         </label>
         <label class="b3-label zj-settings-option">
           <input type="checkbox" class="b3-switch fn__flex-center" data-role="show-headings"
@@ -273,6 +280,7 @@ export function openSettingsDialog(
     const rootMode = dialog.element.querySelector<HTMLInputElement>("input[name=zj-root-mode]:checked")?.value;
     const autoOpen = dialog.element.querySelector<HTMLInputElement>("input[data-role=auto-open]")?.checked ?? true;
     const showHeadings = dialog.element.querySelector<HTMLInputElement>("input[data-role=show-headings]")?.checked ?? false;
+    const fitAllColumns = dialog.element.querySelector<HTMLInputElement>("input[data-role=fit-all-columns]")?.checked ?? true;
     const columnMode = (
       dialog.element.querySelector<HTMLSelectElement>("select[data-role=column-mode]")?.value || "all"
     ) as Settings["columnMode"];
@@ -281,6 +289,7 @@ export function openSettingsDialog(
       notebooks: checked.length === notebooks.length ? [] : checked,
       autoOpen,
       showHeadings,
+      fitAllColumns,
       rootMode: rootMode === "finder" ? "finder" : "persistentRoots",
       columnMode
     });

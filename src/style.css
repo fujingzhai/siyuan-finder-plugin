@@ -71,6 +71,31 @@
   color: var(--b3-theme-on-surface-light);
 }
 
+.zj-crumb-kind {
+  flex: 0 0 auto;
+  margin: 0 7px;
+  padding: 0 7px;
+  border-left: 1px solid var(--b3-border-color);
+  color: var(--b3-theme-primary);
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.zj-crumb--heading {
+  max-width: 180px;
+  color: var(--b3-theme-on-surface);
+}
+
+.zj-crumb--heading.zj-crumb--current {
+  padding-inline: 6px;
+  color: var(--b3-theme-primary);
+  background: var(--b3-theme-primary-lightest);
+}
+
+.zj-crumb-sep--heading {
+  margin-inline: 3px;
+}
+
 .zj-crumb-hint {
   color: var(--b3-theme-on-surface-light);
 }
@@ -122,6 +147,34 @@
   min-width: 0;
 }
 
+/* 关闭“整面板显示”后，左侧导航独立横向滚动，预览固定在右侧。 */
+.zj-columns--scroll .zj-nav-scroll {
+  flex: 1 1 auto;
+  min-width: 220px;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-gutter: stable;
+}
+
+.zj-nav-track {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.zj-columns--scroll .zj-nav-track > .zj-col,
+.zj-columns--scroll .zj-nav-track > .zj-root-pair {
+  flex-shrink: 0;
+}
+
+.zj-columns--scroll > .zj-preview {
+  flex: 0 0 clamp(380px, 56%, 760px);
+}
+
 .zj--resizing,
 .zj--resizing * {
   cursor: col-resize !important;
@@ -137,6 +190,19 @@
   margin: 0 -3px 0 -2px;
   cursor: col-resize;
   touch-action: none;
+}
+
+/* 固定预览边界需要跨越滚动容器与预览两层，扩大命中区但不占额外视觉宽度。 */
+.zj-preview-resizer {
+  z-index: 20;
+  flex-basis: 9px;
+  width: 9px;
+  margin-left: -4px;
+  margin-right: -5px;
+}
+
+.zj-preview-resizer::after {
+  left: 4px;
 }
 
 .zj-col-resizer::after,
@@ -173,21 +239,13 @@
 /* 仅笔记本常驻的访达模式：第一栏窄、当前笔记本的一级笔记作为普通第二栏。 */
 .zj-col.zj-notebook-col {
   width: 184px;
-  border-right: none !important;
-  border-inline-end: none !important;
-  box-shadow: none !important;
-}
-
-.zj-notebook-col + .zj-col {
-  border-left: none !important;
-  border-inline-start: none !important;
 }
 
 .zj-root-docs-col {
   width: 280px;
 }
 
-/* 单栏聚焦时无论处于哪一级，栏宽都保持稳定，正文不会随下钻左右跳动。 */
+/* 聚焦模式无论处于哪一级，栏宽都保持稳定，正文不会随下钻左右跳动。 */
 .zj-focus-col {
   width: 280px;
 }
@@ -444,16 +502,6 @@
   color: var(--b3-theme-on-surface-light);
 }
 
-.zj-item-sub--action {
-  cursor: pointer;
-  border-radius: var(--b3-border-radius);
-}
-
-.zj-item-sub--action:hover {
-  color: var(--b3-theme-primary);
-  background: var(--b3-theme-primary-lightest);
-}
-
 .zj-item-count {
   font-size: 11px;
   color: var(--b3-theme-on-surface-light);
@@ -477,16 +525,32 @@
 }
 
 .zj-heading-item {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-height: 28px;
-  padding: 2px 6px 2px calc(4px + var(--zj-heading-indent, 0) * 12px);
+  padding: 2px 6px 2px calc(5px + var(--zj-heading-indent, 0) * 15px);
   border-radius: var(--b3-border-radius);
   color: var(--b3-theme-on-surface);
   font-size: 12px;
   cursor: pointer;
   user-select: none;
+}
+
+.zj-heading-item--nested::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: calc(10px + (var(--zj-heading-indent, 1) - 1) * 15px);
+  width: 1px;
+  background: color-mix(in srgb, var(--b3-border-color) 78%, transparent);
+  pointer-events: none;
+}
+
+.zj-heading-item--parent .zj-heading-title {
+  font-weight: 500;
 }
 
 .zj-heading-item:hover {
@@ -516,23 +580,6 @@
 
 .zj-heading-toggle--empty {
   opacity: 0;
-}
-
-.zj-heading-badge {
-  flex: 0 0 21px;
-  font-size: 9px;
-  line-height: 15px;
-  text-align: center;
-  border: 1px solid var(--b3-border-color);
-  border-radius: 4px;
-  color: var(--b3-theme-on-surface-light);
-  background: var(--b3-theme-background);
-  font-variant-numeric: tabular-nums;
-}
-
-.zj-heading-item--active .zj-heading-badge {
-  border-color: color-mix(in srgb, var(--b3-theme-primary) 40%, var(--b3-border-color));
-  color: var(--b3-theme-primary);
 }
 
 .zj-heading-title {
@@ -616,11 +663,16 @@
   overflow: hidden;
   background: var(--b3-theme-background);
   opacity: 0;
+  transition: opacity 0.14s ease-out;
 }
 
 .zj-preview-buf--live {
   opacity: 1;
-  transition: opacity 0.12s ease;
+}
+
+.zj-preview-buf--leaving {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* 思源 Protyle 内嵌编辑：正文宽度始终跟随预览面板，不沿用思源默认固定阅读宽度。 */
@@ -670,6 +722,14 @@
   border-top: 1px solid var(--b3-border-color);
   padding: 6px 0 10px;
   container-type: inline-size;
+  transition: height 0.16s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zj-preview-buf,
+  .zj-preview-info {
+    transition: none;
+  }
 }
 
 .zj-info-layout {

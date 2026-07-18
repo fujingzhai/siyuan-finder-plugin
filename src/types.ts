@@ -52,8 +52,10 @@ export interface Settings {
   autoOpen: boolean;
   /** 顶层栏位：默认只常驻笔记本栏；persistentRoots 让一级笔记也共同常驻 */
   rootMode: "persistentRoots" | "finder";
-  /** 栏位浏览方式：完整展开、同栏树状聚焦、或仅保留最近两个文档层级。 */
-  columnMode: "all" | "single" | "double";
+  /** 栏位浏览方式：逐栏展开，或把当前层级收束在一个聚焦栏中。 */
+  columnMode: "all" | "single";
+  /** 展开模式是否把全部导航栏与预览压入面板；关闭时导航区横向滚动。 */
+  fitAllColumns: boolean;
   /** 将当前文档的标题大纲作为额外一栏；默认关闭。 */
   showHeadings: boolean;
 }

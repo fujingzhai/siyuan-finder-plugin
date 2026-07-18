@@ -37,13 +37,13 @@ export function moveIdToEnd(ids: string[], id: string): string[] {
   return [...ids.filter((value) => value !== id), id];
 }
 
-export type ColumnMode = "all" | "single" | "double";
+export type ColumnMode = "all" | "single";
 
-/** 兼容 0.5.0 的栏数设置：旧 1 栏实际等于今天的“双栏聚焦”。 */
-export function normalizeColumnMode(value: unknown, legacyLimit?: unknown): ColumnMode {
-  if (value === "single" || value === "double") return value;
+/** 兼容旧设置：已经移除的双栏聚焦回落为更稳定的展开模式。 */
+export function normalizeColumnMode(value: unknown, _legacyLimit?: unknown): ColumnMode {
+  if (value === "single") return value;
   if (value === "all") return "all";
-  return Number(legacyLimit) === 1 ? "double" : "all";
+  return "all";
 }
 
 /** 聚焦模式默认在当前选中文档所在层移动；显式浏览下一层由调用方覆盖。 */
@@ -56,11 +56,15 @@ export function visibleDocumentLevel(
   return chainLength - 1;
 }
 
-/** 双栏聚焦只保留目标层及其紧邻的上一层；到根部时由界面补上笔记本栏。 */
-export function recentLevelWindow(rightLevel: number, columnCount: number): [number, number] {
-  if (columnCount <= 0) return [0, 0];
-  const right = Math.min(Math.max(0, rightLevel), columnCount - 1);
-  return [Math.max(0, right - 1), right + 1];
+/** 展开模式按“缩进子项是否还有后代”决定是否真的新增右栏。 */
+export function nextExpandedColumnLevel(
+  currentLevel: number,
+  selectedLevel: number,
+  fromInlineTree: boolean,
+  hasChildren: boolean
+): number {
+  if (fromInlineTree) return hasChildren ? selectedLevel : Math.max(0, selectedLevel - 1);
+  return Math.min(currentLevel, selectedLevel);
 }
 
 /** 拖动分栏线时维持两侧总宽，并同时尊重各自最小宽度。 */
@@ -88,6 +92,30 @@ export function headingSectionBounds(levels: number[], selectedIndex: number): [
     }
   }
   return [selectedIndex, end];
+}
+
+type HeadingNode = { id: string; level: number };
+
+/** 以实际出现的标题为根计算视觉深度；文档从 H2/H3 开始时仍从零缩进。 */
+export function headingTreeDepths(headings: HeadingNode[]): number[] {
+  const stack: number[] = [];
+  return headings.map((heading) => {
+    while (stack.length && stack[stack.length - 1] >= heading.level) stack.pop();
+    const depth = stack.length;
+    stack.push(heading.level);
+    return depth;
+  });
+}
+
+/** 返回所选标题的完整父标题链（包含自身），用于面包屑补全上下文。 */
+export function headingAncestorIds(headings: HeadingNode[], selectedId: string): string[] {
+  const stack: HeadingNode[] = [];
+  for (const heading of headings) {
+    while (stack.length && stack[stack.length - 1].level >= heading.level) stack.pop();
+    if (heading.id === selectedId) return [...stack.map((item) => item.id), heading.id];
+    stack.push(heading);
+  }
+  return [];
 }
 
 type ArrowShortcutEvent = Pick<

@@ -8,11 +8,13 @@ import { docIconHTML, escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems
 import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
 import {
+  headingAncestorIds,
   headingSectionBounds,
+  headingTreeDepths,
   isEdgeJumpShortcut,
   isSettingsShortcut,
   moveIdToEnd,
-  recentLevelWindow,
+  nextExpandedColumnLevel,
   resizePair,
   selectionRevealSelector,
   validateDocTitle,
@@ -65,10 +67,13 @@ export class FinderApp {
   private dragging: DragPayload | null = null;
   /** 栏位被聚焦窗口暂时隐藏后，仍保留各自的纵向滚动位置。 */
   private columnScrollTops = new Map<string, number>();
-  /** 单栏聚焦是否已经从笔记本列表进入当前笔记本。 */
+  /** 聚焦模式是否已经从笔记本列表进入当前笔记本。 */
   private singleColumnInsideNotebook = false;
-  /** 双栏默认以当前选中文档层为最右栏；点子文档指示时可先查看下一层。 */
-  private doubleVisibleLevel = 0;
+  /** 展开模式当前已经打开到哪一层主列表；每栏同时预展下一层子文档。 */
+  private expandedColumnLevel = 0;
+  /** 横向导航模式保留用户位置；只有新增栏位时才自动追到最右侧。 */
+  private navigationScrollLeft = 0;
+  private navigationPaneCount = 0;
   /** 编辑预览时收到的 ws 更新，离开编辑器后才执行，避免打断光标。 */
   private softRefreshPending = false;
   private softRefreshTimer = 0;
@@ -201,7 +206,7 @@ export class FinderApp {
     return this.store.data.settings.rootMode === "finder";
   }
 
-  private columnMode(): "all" | "single" | "double" {
+  private columnMode(): "all" | "single" {
     return this.store.data.settings.columnMode;
   }
 
@@ -266,6 +271,10 @@ export class FinderApp {
       }
       this.chain = newChain.slice(0, newChildLists.length + 1);
       this.childLists = newChildLists;
+      this.expandedColumnLevel = Math.min(
+        this.expandedColumnLevel,
+        Math.max(0, this.chain.length - 1)
+      );
       const tail = this.chain[this.chain.length - 1];
       if (this.store.data.settings.showHeadings && tail) {
         const headings = await api.listHeadings(tail.id).catch(() => []);
@@ -291,42 +300,34 @@ export class FinderApp {
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
       this.columnScrollTops.set(el.dataset.scrollKey!, el.scrollTop);
     });
+    const oldNavigation = this.root.querySelector<HTMLElement>(".zj-nav-scroll");
+    if (oldNavigation) this.navigationScrollLeft = oldNavigation.scrollLeft;
     this.root.innerHTML = "";
     this.root.appendChild(this.buildToolbar());
 
     const columns = document.createElement("div");
     columns.className = "zj-columns";
     const mode = this.columnMode();
+    const navigationPanes: HTMLElement[] = [];
     if (mode === "single") {
       if (!this.singleColumnInsideNotebook && this.chain.length === 0) {
         const column = this.buildNotebookColumn();
         column.classList.add("zj-focus-col");
-        columns.appendChild(column);
+        navigationPanes.push(column);
       } else {
-        columns.appendChild(this.buildFocusDocsColumn());
+        navigationPanes.push(this.buildFocusDocsColumn());
       }
-    } else if (mode === "double") {
-      const documentColumns: HTMLElement[] = [this.buildRootDocsColumn()];
-      for (let i = 0; i < this.childLists.length; i++) {
-        documentColumns.push(this.buildChildColumn(i));
-      }
-      const [start, end] = recentLevelWindow(this.doubleVisibleLevel, documentColumns.length);
-      const recent = documentColumns.slice(start, end);
-      if (recent.length < 2) columns.appendChild(this.buildNotebookColumn());
-      recent.forEach((column) => {
-        column.classList.add("zj-focus-col");
-        columns.appendChild(column);
-      });
     } else if (this.finderMode()) {
-      columns.appendChild(this.buildNotebookColumn());
-      columns.appendChild(this.buildRootDocsColumn());
-      for (let i = 0; i < this.childLists.length; i++) {
-        columns.appendChild(this.buildChildColumn(i));
+      navigationPanes.push(this.buildNotebookColumn(), this.buildExpandDocsColumn(0));
+      for (let level = 1; level <= this.expandedColumnLevel; level++) {
+        const column = this.buildExpandDocsColumn(level);
+        if (column) navigationPanes.push(column);
       }
     } else {
-      columns.appendChild(this.buildRootGrid());
-      for (let i = 0; i < this.childLists.length; i++) {
-        columns.appendChild(this.buildChildColumn(i));
+      navigationPanes.push(this.buildRootGrid());
+      for (let level = 1; level <= this.expandedColumnLevel; level++) {
+        const column = this.buildExpandDocsColumn(level);
+        if (column) navigationPanes.push(column);
       }
     }
     // 思源的父文档本身也有正文（不同于访达的文件夹），因此选中即预览，不分叶子与否
@@ -335,15 +336,24 @@ export class FinderApp {
       const headings = this.store.data.settings.showHeadings
         ? (this.headingLists.get(tail.id) || [])
         : [];
-      if (headings.length) columns.appendChild(this.buildHeadingColumn(tail, headings));
+      if (headings.length) navigationPanes.push(this.buildHeadingColumn(tail, headings));
       // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
       const preview = this.ensurePreviewPanel();
-      columns.appendChild(preview);
       this.updatePreview(tail, this.currentHeading());
+      if (mode === "all" && !this.store.data.settings.fitAllColumns) {
+        this.buildScrollableColumns(columns, navigationPanes, preview, revealSelection);
+      } else {
+        navigationPanes.forEach((pane) => columns.appendChild(pane));
+        columns.appendChild(preview);
+        this.bindColumnWidths(columns);
+        this.navigationPaneCount = navigationPanes.length;
+      }
     } else {
       this.resetPreview();
+      navigationPanes.forEach((pane) => columns.appendChild(pane));
+      this.bindColumnWidths(columns);
+      this.navigationPaneCount = navigationPanes.length;
     }
-    this.bindColumnWidths(columns);
     this.root.appendChild(columns);
 
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
@@ -364,6 +374,35 @@ export class FinderApp {
       this.root.querySelector(`[data-heading-id="${this.selectedHeadingId}"]`)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
+  }
+
+  /** 横向展开：导航栏保持各自宽度并独立滚动，预览作为固定的右侧面板。 */
+  private buildScrollableColumns(
+    columns: HTMLElement,
+    panes: HTMLElement[],
+    preview: HTMLElement,
+    revealSelection: boolean
+  ): void {
+    columns.classList.add("zj-columns--scroll");
+    const viewport = document.createElement("div");
+    viewport.className = "zj-nav-scroll";
+    const track = document.createElement("div");
+    track.className = "zj-nav-track";
+    panes.forEach((pane) => track.appendChild(pane));
+    viewport.appendChild(track);
+    columns.appendChild(viewport);
+    this.bindColumnWidths(track);
+    this.bindScrollablePreviewWidth(columns, viewport, preview);
+    columns.appendChild(preview);
+
+    const paneCount = panes.length;
+    const shouldFollowNewest = paneCount > this.navigationPaneCount || revealSelection;
+    this.navigationPaneCount = paneCount;
+    window.requestAnimationFrame(() => {
+      if (!viewport.isConnected) return;
+      viewport.scrollLeft = shouldFollowNewest ? viewport.scrollWidth : this.navigationScrollLeft;
+      this.navigationScrollLeft = viewport.scrollLeft;
+    });
   }
 
   private widthNamespace(): string {
@@ -453,6 +492,55 @@ export class FinderApp {
     });
   }
 
+  /**
+   * 横向导航模式下，最右分界线只改变“整个导航区 / 预览区”的比例。
+   * 左侧每一栏保持原宽，因此拖宽预览时整条导航轨道向左隐去，而非挤窄倒数第二栏。
+   */
+  private bindScrollablePreviewWidth(
+    columns: HTMLElement,
+    navigation: HTMLElement,
+    preview: HTMLElement
+  ): void {
+    const hasHeading = !!navigation.querySelector(".zj-heading-col");
+    const key = `preview:${this.widthNamespace()}:scroll:heading${hasHeading ? 1 : 0}`;
+    preview.dataset.widthKey = key;
+    const stored = this.store.columnWidth(key);
+    if (stored) this.setPaneWidth(preview, stored);
+
+    const handle = document.createElement("div");
+    handle.className = "zj-col-resizer zj-preview-resizer";
+    handle.title = "拖动调整预览宽度";
+    columns.appendChild(handle);
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.resizeCleanup?.();
+      const startX = event.clientX;
+      const startWidth = preview.getBoundingClientRect().width;
+      const startScroll = navigation.scrollLeft;
+      const move = (moveEvent: PointerEvent) => {
+        const totalWidth = columns.getBoundingClientRect().width;
+        const delta = moveEvent.clientX - startX;
+        const next = Math.min(totalWidth - 220, Math.max(320, startWidth - delta));
+        this.setPaneWidth(preview, next);
+        navigation.scrollLeft = Math.max(0, startScroll - delta);
+      };
+      const finish = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", finish);
+        this.root.classList.remove("zj--resizing");
+        this.navigationScrollLeft = navigation.scrollLeft;
+        this.store.setColumnWidth(key, preview.getBoundingClientRect().width);
+        this.resizeCleanup = null;
+      };
+      this.resizeCleanup = finish;
+      this.root.classList.add("zj--resizing");
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", finish, { once: true });
+    });
+  }
+
   /** “笔记本与一级笔记常驻”共用一个网格容器，内部的分栏线也独立可调。 */
   private bindRootPairWidth(pair: HTMLElement): void {
     const namespace = this.widthNamespace();
@@ -505,14 +593,8 @@ export class FinderApp {
     // 面包屑在左，设置按钮固定在右上角；无手动刷新按钮（ws 事件自动刷新）。
     const btns = document.createElement("div");
     btns.className = "zj-toolbar-btns";
-    const currentDoc = this.chain[this.chain.length - 1];
-    const currentHeading = this.currentHeading();
     btns.innerHTML = `
-      ${currentDoc ? `<span class="zj-tbtn" data-role="open-current" title="在编辑器中打开"><svg><use xlink:href="#iconFile"></use></svg></span>` : ""}
       <span class="zj-tbtn" data-role="settings" title="设置（S）"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
-    btns.querySelector("[data-role=open-current]")?.addEventListener("click", () => {
-      api.openDoc(this.app, currentHeading?.id || currentDoc!.id);
-    });
     btns.querySelector("[data-role=settings]")!.addEventListener("click", this.openSettings);
     const crumbs = document.createElement("div");
     crumbs.className = "zj-crumbs";
@@ -530,17 +612,23 @@ export class FinderApp {
       this.chain.forEach((d, level) => parts.push(
         `<button type="button" class="zj-crumb${level === this.chain.length - 1 && !this.selectedHeadingId ? " zj-crumb--current" : ""}" data-crumb-level="${level}" title="定位到此层级">${escapeHTML(d.title)}</button>`
       ));
-      const heading = this.currentHeading();
-      if (heading) parts.push(
-        `<button type="button" class="zj-crumb zj-crumb--current" data-heading-crumb="true" title="当前标题范围">${escapeHTML(heading.title)}</button>`
-      );
-      crumbs.innerHTML = parts.join(`<span class="zj-crumb-sep">›</span>`);
+      const documentCrumbs = parts.join(`<span class="zj-crumb-sep">›</span>`);
+      const headingTrail = this.currentHeadingTrail();
+      const headingCrumbs = headingTrail.map((heading, index) =>
+        `<button type="button" class="zj-crumb zj-crumb--heading${index === headingTrail.length - 1 ? " zj-crumb--current" : ""}" data-heading-id="${heading.id}" title="定位到此标题">${escapeHTML(heading.title)}</button>`
+      ).join(`<span class="zj-crumb-sep zj-crumb-sep--heading">›</span>`);
+      crumbs.innerHTML = headingCrumbs
+        ? `${documentCrumbs}<span class="zj-crumb-kind" title="文档内标题">§</span>${headingCrumbs}`
+        : documentCrumbs;
       crumbs.querySelectorAll<HTMLElement>("[data-crumb-level]").forEach((crumb) => {
         crumb.addEventListener("click", () => this.navigateBreadcrumb(Number(crumb.dataset.crumbLevel)));
       });
-      crumbs.querySelector<HTMLElement>("[data-heading-crumb]")?.addEventListener("click", () => {
-        this.selectedHeadingId = null;
-        this.render(true);
+      crumbs.querySelectorAll<HTMLElement>("[data-heading-id]").forEach((crumb) => {
+        crumb.addEventListener("click", () => {
+          if (crumb.dataset.headingId === this.selectedHeadingId) return;
+          this.selectedHeadingId = crumb.dataset.headingId!;
+          this.render(true);
+        });
       });
     } else {
       crumbs.innerHTML = `<span class="zj-crumb-hint">单击展开与预览，双击打开笔记，点击图标可更换</span>`;
@@ -558,7 +646,7 @@ export class FinderApp {
       this.chain = [];
       this.childLists = [];
       this.singleColumnInsideNotebook = false;
-      this.doubleVisibleLevel = 0;
+      this.expandedColumnLevel = 0;
       this.selectedHeadingId = null;
       this.resetPreview();
       this.render(true);
@@ -569,18 +657,25 @@ export class FinderApp {
       this.chain = [];
       this.childLists = [];
       this.singleColumnInsideNotebook = this.columnMode() === "single";
-      this.doubleVisibleLevel = 0;
+      this.expandedColumnLevel = 0;
       this.selectedHeadingId = null;
       this.resetPreview();
       this.render(true);
       return;
     }
-    if (level >= this.chain.length || level === this.chain.length - 1) return;
+    if (level >= this.chain.length) return;
+    if (level === this.chain.length - 1) {
+      if (this.selectedHeadingId) {
+        this.selectedHeadingId = null;
+        this.render(true);
+      }
+      return;
+    }
     this.selectionSeq += 1;
     this.chain = this.chain.slice(0, level + 1);
     this.childLists = this.childLists.slice(0, level + 1);
     this.selectedHeadingId = null;
-    this.doubleVisibleLevel = level;
+    this.expandedColumnLevel = level;
     this.render(true);
   }
 
@@ -648,31 +743,44 @@ export class FinderApp {
     for (const [notebookIndex, nb] of sortedNotebooks.entries()) {
       const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
       const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
-      const span = Math.max(1, items.length);
-
-      const notebookCell = this.buildNotebookCell(ctx, nb, items.length);
-      notebookCell.style.gridRow = `${row} / span ${span}`;
-      notebookCell.style.gridColumn = "1";
-      grid.appendChild(notebookCell);
+      const startRow = row;
 
       if (items.length) {
-        items.forEach((item, index) => {
-          const el = this.buildItem(ctx, item, 0);
+        items.forEach((item) => {
+          const expanded = nb.id === this.activeNotebook
+            && this.chain[0]?.id === item.id
+            && !!this.childLists[0]?.length;
+          const el = this.buildItem(ctx, item, 0, { expanded });
           el.classList.add("zj-root-doc");
-          el.style.gridRow = String(row + index);
+          el.style.gridRow = String(row++);
           el.style.gridColumn = "2";
           grid.appendChild(el);
+          if (!expanded) return;
+          const childCtx: ColumnCtx = { key: item.id, box: item.box, parentDoc: item, title: item.title };
+          const children = sortItems(this.childLists[0], this.store.sortPref(item.id));
+          children.forEach((child) => {
+            const childEl = this.buildItem(childCtx, child, 1, { treeDepth: 1 });
+            childEl.classList.add("zj-root-doc", "zj-root-doc--tree-child");
+            childEl.style.gridRow = String(row++);
+            childEl.style.gridColumn = "2";
+            grid.appendChild(childEl);
+          });
         });
       } else {
         const empty = document.createElement("div");
         empty.className = "zj-root-empty";
         empty.textContent = "（空）";
-        empty.style.gridRow = String(row);
+        empty.style.gridRow = String(row++);
         empty.style.gridColumn = "2";
         this.bindDropTarget(empty, ctx, null);
         grid.appendChild(empty);
       }
-      row += span;
+
+      const span = Math.max(1, row - startRow);
+      const notebookCell = this.buildNotebookCell(ctx, nb, items.length);
+      notebookCell.style.gridRow = `${startRow} / span ${span}`;
+      notebookCell.style.gridColumn = "1";
+      grid.appendChild(notebookCell);
 
       if (notebookIndex < sortedNotebooks.length - 1) {
         const gap = document.createElement("div");
@@ -887,6 +995,46 @@ export class FinderApp {
   }
 
   /**
+   * 展开模式的一栏同时承担两层：主列表保留本层同级项，当前项的直接子文档在其下缩进预展。
+   * 只有继续选择其中仍有子文档的缩进项，才会在右侧打开以该层为主列表的新栏。
+   */
+  private buildExpandDocsColumn(level: number): HTMLElement {
+    const col = document.createElement("div");
+    col.className = "zj-col zj-expand-col";
+    col.dataset.widthRole = level === 0 ? "root-docs" : `documents-${level}`;
+    const ctx = this.contextAtLevel(level);
+    const list = document.createElement("div");
+    list.className = "zj-list zj-expand-tree";
+    list.dataset.scrollKey = `__expand_${level}_${ctx?.key || "empty"}__`;
+    if (!ctx) {
+      list.innerHTML = `<div class="zj-empty">（未选择上一级）</div>`;
+      col.appendChild(list);
+      return col;
+    }
+
+    const items = sortItems(this.itemsOf(ctx), this.prefFor(ctx));
+    if (!items.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
+    const selected = this.chain[level];
+    for (const item of items) {
+      const expanded = !!selected && selected.id === item.id && !!this.childLists[level]?.length;
+      list.appendChild(this.buildItem(ctx, item, level, { expanded }));
+      if (!expanded) continue;
+      const childCtx: ColumnCtx = { key: item.id, box: item.box, parentDoc: item, title: item.title };
+      const children = sortItems(this.childLists[level], this.store.sortPref(item.id));
+      const branch = document.createElement("div");
+      branch.className = "zj-focus-children zj-expand-children";
+      for (const child of children) {
+        branch.appendChild(this.buildItem(childCtx, child, level + 1, { treeDepth: 1 }));
+      }
+      list.appendChild(branch);
+    }
+    this.bindDropTarget(list, ctx, null);
+    col.appendChild(list);
+    col.appendChild(level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx));
+    return col;
+  }
+
+  /**
    * 聚焦模式只占一栏：主列表保留当前文档的同级项，当前项的直接子文档在其下缩进展开。
    * 进入子文档后，新的同级集合接替主列表；更早层级交给面包屑导航。
    */
@@ -936,7 +1084,15 @@ export class FinderApp {
       : null;
   }
 
-  /** 多级标题始终收束为一个可折叠的大纲栏，以 H1–H6 徽标区别于文档/文件夹。 */
+  private currentHeadingTrail(): HeadingItem[] {
+    if (!this.selectedHeadingId) return [];
+    const tail = this.chain[this.chain.length - 1];
+    const headings = tail ? (this.headingLists.get(tail.id) || []) : [];
+    const ids = new Set(headingAncestorIds(headings, this.selectedHeadingId));
+    return headings.filter((heading) => ids.has(heading.id));
+  }
+
+  /** 多级标题收束为一个可折叠的大纲栏；只呈现真实父子结构，不显示 H1–H6 数字。 */
   private buildHeadingColumn(doc: DocItem, headings: HeadingItem[]): HTMLElement {
     const col = document.createElement("div");
     col.className = "zj-col zj-heading-col";
@@ -945,6 +1101,7 @@ export class FinderApp {
     list.className = "zj-list zj-heading-list";
     list.dataset.scrollKey = `__headings_${doc.id}__`;
 
+    const depths = headingTreeDepths(headings);
     let hiddenBelowLevel: number | null = null;
     headings.forEach((heading, index) => {
       if (hiddenBelowLevel !== null) {
@@ -952,16 +1109,18 @@ export class FinderApp {
         hiddenBelowLevel = null;
       }
       const hasChildren = headings[index + 1]?.level > heading.level;
+      const depth = depths[index];
       const row = document.createElement("div");
       row.className = "zj-heading-item";
+      if (depth > 0) row.classList.add("zj-heading-item--nested");
+      if (hasChildren) row.classList.add("zj-heading-item--parent");
       if (heading.id === this.selectedHeadingId) row.classList.add("zj-heading-item--active");
       row.dataset.headingId = heading.id;
-      row.style.setProperty("--zj-heading-indent", String(Math.max(0, heading.level - 1)));
+      row.style.setProperty("--zj-heading-indent", String(depth));
       row.innerHTML = `
         <span class="zj-heading-toggle${hasChildren ? "" : " zj-heading-toggle--empty"}" title="${hasChildren ? "展开或收起下级标题" : ""}">
           ${hasChildren ? `<svg><use xlink:href="#${this.collapsedHeadings.has(heading.id) ? "iconRight" : "iconDown"}"></use></svg>` : ""}
         </span>
-        <span class="zj-heading-badge">H${heading.level}</span>
         <span class="zj-heading-title" title="${escapeHTML(heading.title)}">${escapeHTML(heading.title)}</span>`;
       row.addEventListener("click", () => {
         this.selectedHeadingId = heading.id;
@@ -1039,8 +1198,7 @@ export class FinderApp {
       el.classList.add("zj-item--tree-child");
       el.style.setProperty("--zj-tree-depth", String(options.treeDepth));
     }
-    const expanded = options.expanded
-      || (this.columnMode() === "double" && this.doubleVisibleLevel === level + 1 && this.chain[level]?.id === item.id);
+    const expanded = !!options.expanded;
     el.innerHTML = `
       ${iconHTML(item)}
       <span class="zj-item-title" title="${escapeHTML(item.title)}">${escapeHTML(item.title)}</span>
@@ -1048,30 +1206,19 @@ export class FinderApp {
         ? `<span class="zj-item-sub"><span class="zj-item-count">${item.subFileCount}</span><svg class="zj-chevron"><use xlink:href="#${expanded ? "iconDown" : "iconRight"}"></use></svg></span>`
         : ""}`;
 
-    const subIndicator = el.querySelector<HTMLElement>(".zj-item-sub");
-    if (subIndicator && this.columnMode() === "double") {
-      subIndicator.title = "进入子文档";
-      subIndicator.classList.add("zj-item-sub--action");
-      subIndicator.addEventListener("click", (event) => {
-        event.stopPropagation();
-        window.clearTimeout(this.clickTimer);
-        void this.openDoubleChildren(level, item);
-      });
-    }
-
     // 单击展开与预览；稍等一拍以识别双击（双击=在编辑器中打开）。
     // 先给即时的选中反馈，避免延迟期显得没反应。
     el.addEventListener("click", () => {
       window.clearTimeout(this.clickTimer);
       this.markSelection(el);
       this.clickTimer = window.setTimeout(() => {
-        void this.selectItem(level, item);
+        void this.selectItem(level, item, false, !!options.treeDepth);
       }, 230);
     });
     el.addEventListener("dblclick", () => {
       window.clearTimeout(this.clickTimer);
       api.openDoc(this.app, item.id);
-      void this.selectItem(level, item);
+      void this.selectItem(level, item, false, !!options.treeDepth);
     });
     el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
@@ -1105,16 +1252,6 @@ export class FinderApp {
     });
     this.bindDropTarget(el, ctx, item);
     return el;
-  }
-
-  /** 双栏严格保留“上一级 + 当前级”；右侧子文档指示用于显式把窗口推进一层。 */
-  private async openDoubleChildren(level: number, item: DocItem): Promise<void> {
-    if (this.chain[level]?.id !== item.id || !this.childLists[level]) {
-      await this.selectItem(level, item, false);
-    }
-    if (this.destroyed || this.chain[level]?.id !== item.id || !this.childLists[level]?.length) return;
-    this.doubleVisibleLevel = level + 1;
-    this.render(true);
   }
 
   /** 某一层当前显示顺序的完整条目列表；第 0 层为第二栏全部分组按显示顺序拼接。 */
@@ -1184,9 +1321,7 @@ export class FinderApp {
       return;
     }
 
-    const level = this.columnMode() === "double"
-      ? this.doubleVisibleLevel
-      : visibleDocumentLevel(this.chain.length, this.childLists.length, this.columnMode());
+    const level = visibleDocumentLevel(this.chain.length, this.childLists.length, this.columnMode());
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       const list = this.displayedColumn(level);
       if (!list.length) return;
@@ -1208,7 +1343,7 @@ export class FinderApp {
         this.chain = [];
         this.childLists = [];
         this.selectedHeadingId = null;
-        this.doubleVisibleLevel = 0;
+        this.expandedColumnLevel = 0;
         this.render(true);
       } else if (this.columnMode() === "single" && this.singleColumnInsideNotebook) {
         this.singleColumnInsideNotebook = false;
@@ -1219,7 +1354,7 @@ export class FinderApp {
     // ArrowRight：进入子级（选中第一个子文档）
     const nextList = this.displayedColumn(this.chain.length);
     if (nextList.length) {
-      void this.selectItem(this.chain.length, nextList[0], true);
+      void this.selectItem(this.chain.length, nextList[0], true, true);
     }
   };
 
@@ -1245,7 +1380,7 @@ export class FinderApp {
         this.singleColumnInsideNotebook = false;
         this.chain = [];
         this.childLists = [];
-        this.doubleVisibleLevel = 0;
+        this.expandedColumnLevel = 0;
         this.resetPreview();
       }
       if (!this.store.data.settings.showHeadings) this.selectedHeadingId = null;
@@ -1279,7 +1414,7 @@ export class FinderApp {
 
   // ---------- 交互 ----------
 
-  /** 单栏聚焦的笔记本列表只移动高亮；按 → 或单击后才进入该笔记本。 */
+  /** 聚焦模式的笔记本列表只移动高亮；按 → 或单击后才进入该笔记本。 */
   private focusNotebookInList(id: string, revealSelection = false): void {
     this.cancelPendingSoftRefresh();
     this.selectionSeq += 1;
@@ -1287,7 +1422,7 @@ export class FinderApp {
     this.chain = [];
     this.childLists = [];
     this.selectedHeadingId = null;
-    this.doubleVisibleLevel = 0;
+    this.expandedColumnLevel = 0;
     this.singleColumnInsideNotebook = false;
     this.store.setLastNotebook(id);
     if (this.finderMode()) void this.fullRefresh(revealSelection);
@@ -1302,7 +1437,7 @@ export class FinderApp {
     this.chain = [];
     this.childLists = [];
     this.selectedHeadingId = null;
-    this.doubleVisibleLevel = 0;
+    this.expandedColumnLevel = 0;
     this.singleColumnInsideNotebook = this.columnMode() === "single";
     this.store.setLastNotebook(id);
     if (this.finderMode()) {
@@ -1312,13 +1447,25 @@ export class FinderApp {
     }
   }
 
-  private async selectItem(level: number, item: DocItem, revealSelection = false): Promise<void> {
+  private async selectItem(
+    level: number,
+    item: DocItem,
+    revealSelection = false,
+    fromInlineTree = false
+  ): Promise<void> {
     this.cancelPendingSoftRefresh();
     const seq = ++this.selectionSeq;
     this.chain = [...this.chain.slice(0, level), item];
     this.childLists = this.childLists.slice(0, level);
     this.selectedHeadingId = null;
-    if (this.columnMode() === "double") this.doubleVisibleLevel = level;
+    if (this.columnMode() === "all") {
+      this.expandedColumnLevel = nextExpandedColumnLevel(
+        this.expandedColumnLevel,
+        level,
+        fromInlineTree,
+        item.subFileCount > 0
+      );
+    }
     this.activeNotebook = item.box;
     this.store.setLastNotebook(item.box);
     // 先反馈选中状态，不让子文档接口的耗时拖慢点击响应。
@@ -1747,6 +1894,7 @@ export class FinderApp {
     host.appendChild(buf);
 
     const oldProtyle = this.protyle;
+    const oldLive = host.querySelector<HTMLElement>(":scope > .zj-preview-buf--live");
     let newP: Protyle | null = null;
     let committed = false;
     const commit = () => {
@@ -1762,22 +1910,37 @@ export class FinderApp {
         buf.remove();
         return;
       }
-      Array.from(host.children).forEach((el) => {
-        if (el !== buf) el.remove();
-      });
-      try {
-        oldProtyle?.destroy();
-      } catch {
-        // 忽略
-      }
       this.protyle = newP;
       if (this.pendingProtyle === newP) this.pendingProtyle = null;
-      buf.classList.add("zj-preview-buf--live");
       // 让通用的滚动位置保存/恢复机制覆盖预览正文
       const content = buf.querySelector<HTMLElement>(".protyle-content");
       if (content) content.dataset.scrollKey = "__preview_content__";
       this.applyPreviewScope(true);
       this.bindPreviewScope();
+      if (!oldLive || oldLive === buf) {
+        buf.classList.add("zj-preview-buf--live");
+        try {
+          oldProtyle?.destroy();
+        } catch {
+          // 忽略
+        }
+        return;
+      }
+      // 新旧正文短暂重叠交叉淡化：旧画面不先清空，避免切换时出现白闪或“硬跳”。
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+        if (!buf.isConnected) return;
+        buf.classList.add("zj-preview-buf--live");
+        oldLive.classList.remove("zj-preview-buf--live");
+        oldLive.classList.add("zj-preview-buf--leaving");
+        window.setTimeout(() => {
+          oldLive.remove();
+          try {
+            oldProtyle?.destroy();
+          } catch {
+            // 忽略
+          }
+        }, 170);
+      }));
     };
 
     try {
@@ -1811,6 +1974,10 @@ export class FinderApp {
       const hasGraph = graph.nodes.length > 1;
       this.destroyGraph();
       this.previewInfoEl.innerHTML = this.renderInfoHTML(doc, info, backs, hasGraph);
+      this.previewInfoEl.animate(
+        [{ opacity: 0.45 }, { opacity: 1 }],
+        { duration: 150, easing: "ease-out" }
+      );
       this.previewInfoEl.querySelectorAll<HTMLElement>("[data-open-id]").forEach((el) => {
         el.addEventListener("click", () => api.openDoc(this.app, el.dataset.openId!));
       });

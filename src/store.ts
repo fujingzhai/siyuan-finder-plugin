@@ -16,6 +16,7 @@ const DEFAULT_DATA: StoreData = {
     autoOpen: true,
     rootMode: "finder",
     columnMode: "all",
+    fitAllColumns: true,
     showHeadings: false
   },
   sortPrefs: {},

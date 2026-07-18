@@ -7,6 +7,7 @@ import {
   headingTreeDepths,
   isEdgeJumpShortcut,
   isSettingsShortcut,
+  isSearchShortcut,
   moveIdToEnd,
   nextExpandedColumnLevel,
   normalizeColumnMode,
@@ -130,4 +131,21 @@ test("settings shortcut accepts plain S only", () => {
   assert.equal(isSettingsShortcut({ ...plain, metaKey: true }), false);
   assert.equal(isSettingsShortcut({ ...plain, repeat: true }), false);
   assert.equal(isSettingsShortcut({ ...plain, isComposing: true }), false);
+});
+
+test("search shortcut accepts plain F only", () => {
+  const plain = {
+    key: "f",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    isComposing: false
+  };
+  assert.equal(isSearchShortcut(plain), true);
+  assert.equal(isSearchShortcut({ ...plain, key: "F" }), true);
+  assert.equal(isSearchShortcut({ ...plain, ctrlKey: true }), false);
+  assert.equal(isSearchShortcut({ ...plain, shiftKey: true }), false);
+  assert.equal(isSearchShortcut({ ...plain, isComposing: true }), false);
 });

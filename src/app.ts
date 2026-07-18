@@ -2,17 +2,18 @@ import { App, Menu, Protyle, confirm, openEmoji } from "siyuan";
 import { showMessage } from "siyuan";
 import * as api from "./api";
 import type { Store } from "./store";
-import type { DocItem, HeadingItem, NotebookInfo, SortBy, SortPref } from "./types";
+import type { DocItem, FinderTag, HeadingItem, NotebookInfo, SortBy, SortPref } from "./types";
 import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_ICONS, SORT_LABELS } from "./types";
 import { docIconHTML, escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { destroyLocalGraph, drawLocalGraph } from "./graph";
-import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
+import { assignTagsDialog, editTagDialog, openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
 import {
   clampScrollablePreviewWidth,
   headingAncestorIds,
   headingSectionBounds,
   headingTreeDepths,
   isEdgeJumpShortcut,
+  isSearchShortcut,
   isSettingsShortcut,
   moveIdToEnd,
   nextExpandedColumnLevel,
@@ -31,6 +32,8 @@ interface ColumnCtx {
   /** null 表示父级是笔记本根 */
   parentDoc: DocItem | null;
   title: string;
+  /** 标签结果是虚拟目录，不允许拖动排序或新建“同级文档”。 */
+  virtual?: "tag";
 }
 
 /** 拖拽载荷：文档（移动/排序）或笔记本（自定义排序） */
@@ -65,6 +68,21 @@ export class FinderApp {
   private selectedHeadingId: string | null = null;
   /** 标题树只在单栏内折叠，不把多级标题拆成更多栏。 */
   private collapsedHeadings = new Set<string>();
+
+  /** 普通文档树与插件标签虚拟根目录。 */
+  private navigationSource: "tree" | "tags" = "tree";
+  private activeTagId: string | null = null;
+  private tagDocs: DocItem[] = [];
+  /** 标签结果中首篇文档的真实祖先链，只用于面包屑，不改变虚拟栏位结构。 */
+  private tagBaseTrail: DocItem[] = [];
+  private tagLoadSeq = 0;
+
+  private searchOpen = false;
+  private searchQuery = "";
+  private searchResults: DocItem[] = [];
+  private searchLoading = false;
+  private searchTimer = 0;
+  private searchSeq = 0;
 
   private dragging: DragPayload | null = null;
   /** 栏位被聚焦窗口暂时隐藏后，仍保留各自的纵向滚动位置。 */
@@ -114,7 +132,8 @@ export class FinderApp {
     this.root.addEventListener("keydown", this.onKeyDown);
     this.root.addEventListener("pointerdown", this.focusPanel);
     this.root.addEventListener("focusout", this.onFocusOut);
-    document.addEventListener("keydown", this.onSettingsKeyDown, true);
+    document.addEventListener("keydown", this.onPanelShortcutKeyDown, true);
+    document.addEventListener("pointerdown", this.onDocumentPointerDown, true);
     this.root.innerHTML = `<div class="zj-loading">加载中…</div>`;
     // 首次打开时把记住的笔记本/文档带入可视区；后续后台刷新不得干预用户滚动。
     void this.fullRefresh(true);
@@ -124,13 +143,17 @@ export class FinderApp {
     this.root.removeEventListener("keydown", this.onKeyDown);
     this.root.removeEventListener("pointerdown", this.focusPanel);
     this.root.removeEventListener("focusout", this.onFocusOut);
-    document.removeEventListener("keydown", this.onSettingsKeyDown, true);
+    document.removeEventListener("keydown", this.onPanelShortcutKeyDown, true);
+    document.removeEventListener("pointerdown", this.onDocumentPointerDown, true);
     this.destroyed = true;
     this.selectionSeq += 1;
     this.previewSeq += 1;
     window.clearTimeout(this.clickTimer);
     window.clearTimeout(this.previewTimer);
     window.clearTimeout(this.softRefreshTimer);
+    window.clearTimeout(this.searchTimer);
+    this.searchSeq += 1;
+    this.tagLoadSeq += 1;
     window.cancelAnimationFrame(this.previewInfoResizeFrame);
     this.previewInfoResizeObserver?.disconnect();
     this.previewInfoResizeObserver = null;
@@ -249,8 +272,20 @@ export class FinderApp {
       if (seq !== this.loadSeq || this.destroyed) return;
       this.rootLists = new Map(loadTargets.map((nb, i) => [nb.id, lists[i]]));
 
+      if (this.navigationSource === "tags") {
+        const tagIds = this.activeTagId ? this.store.documentIdsForTag(this.activeTagId) : [];
+        const shownBoxes = new Set(shown.map((nb) => nb.id));
+        const tagged = await api.getDocsByIds(tagIds);
+        if (seq !== this.loadSeq || this.destroyed) return;
+        this.tagDocs = tagged
+          .filter((doc) => shownBoxes.has(doc.box))
+          .sort((a, b) => a.title.localeCompare(b.title, "zh", { numeric: true }));
+      }
+
       // 选中链必须属于当前笔记本；切换笔记本后从第二栏重新开始。
-      const previousChain = this.chain[0]?.box === this.activeNotebook ? this.chain : [];
+      const previousChain = this.navigationSource === "tags"
+        ? (this.tagDocs.some((doc) => doc.id === this.chain[0]?.id) ? this.chain : [])
+        : (this.chain[0]?.box === this.activeNotebook ? this.chain : []);
 
       // 重新解析文档选中链：某级消失则从该级截断
       const newChain: DocItem[] = [];
@@ -258,7 +293,9 @@ export class FinderApp {
       for (let i = 0; i < previousChain.length; i++) {
         const prevSel = previousChain[i];
         const pool = i === 0
-          ? (this.activeNotebook ? this.rootLists.get(this.activeNotebook) || [] : [])
+          ? (this.navigationSource === "tags"
+            ? this.tagDocs
+            : (this.activeNotebook ? this.rootLists.get(this.activeNotebook) || [] : []))
           : newChildLists[i - 1];
         const hit = pool.find((d) => d.id === prevSel.id);
         if (!hit) break;
@@ -273,6 +310,12 @@ export class FinderApp {
       }
       this.chain = newChain.slice(0, newChildLists.length + 1);
       this.childLists = newChildLists;
+      if (this.navigationSource === "tags" && this.chain[0]) {
+        this.tagBaseTrail = await api.getDocTrail(this.chain[0]).catch(() => [this.chain[0]]);
+        if (seq !== this.loadSeq || this.destroyed) return;
+      } else if (this.navigationSource === "tags") {
+        this.tagBaseTrail = [];
+      }
       this.expandedColumnLevel = Math.min(
         this.expandedColumnLevel,
         Math.max(0, this.chain.length - 1)
@@ -311,7 +354,20 @@ export class FinderApp {
     columns.className = "zj-columns";
     const mode = this.columnMode();
     const navigationPanes: HTMLElement[] = [];
-    if (mode === "single") {
+    if (this.navigationSource === "tags") {
+      navigationPanes.push(this.buildTagColumn());
+      if (this.activeTagId) {
+        if (mode === "single") {
+          navigationPanes.push(this.buildFocusDocsColumn());
+        } else {
+          navigationPanes.push(this.buildExpandDocsColumn(0));
+          for (let level = 1; level <= this.expandedColumnLevel; level++) {
+            const column = this.buildExpandDocsColumn(level);
+            if (column) navigationPanes.push(column);
+          }
+        }
+      }
+    } else if (mode === "single") {
       if (!this.singleColumnInsideNotebook && this.chain.length === 0) {
         const column = this.buildNotebookColumn();
         column.classList.add("zj-focus-col");
@@ -408,7 +464,7 @@ export class FinderApp {
   }
 
   private widthNamespace(): string {
-    return `${this.columnMode()}:${this.store.data.settings.rootMode}`;
+    return `${this.navigationSource}:${this.columnMode()}:${this.store.data.settings.rootMode}`;
   }
 
   private paneWidthKey(pane: HTMLElement, paneCount: number): string {
@@ -647,17 +703,33 @@ export class FinderApp {
     const bar = document.createElement("div");
     bar.className = "zj-toolbar";
 
-    // 面包屑在左，设置按钮固定在右上角；无手动刷新按钮（ws 事件自动刷新）。
+    // 面包屑在左；右侧依次为搜索、标签、设置。
     const btns = document.createElement("div");
     btns.className = "zj-toolbar-btns";
     btns.innerHTML = `
+      <span class="zj-tbtn${this.searchOpen ? " zj-tbtn--active" : ""}" data-role="search" title="搜索文档（F）"><svg><use xlink:href="#iconSearch"></use></svg></span>
+      <span class="zj-tbtn${this.navigationSource === "tags" ? " zj-tbtn--active" : ""}" data-role="tags" title="标签浏览"><svg><use xlink:href="#iconTags"></use></svg></span>
       <span class="zj-tbtn" data-role="settings" title="设置（S）"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
+    btns.querySelector("[data-role=search]")!.addEventListener("click", this.toggleSearch);
+    btns.querySelector("[data-role=tags]")!.addEventListener("click", () => void this.toggleTagMode());
     btns.querySelector("[data-role=settings]")!.addEventListener("click", this.openSettings);
     const crumbs = document.createElement("div");
     crumbs.className = "zj-crumbs";
     const nb = this.notebooks.find((n) => n.id === this.activeNotebook);
     const parts: string[] = [];
-    if (this.columnMode() === "single") {
+    if (this.navigationSource === "tags") {
+      const tag = this.currentTag();
+      if (tag) {
+        parts.push(`<button type="button" class="zj-crumb zj-crumb--tag${this.chain.length ? "" : " zj-crumb--current"}" data-tag-root="true" title="返回标签文档"><span class="zj-tag-dot" style="--zj-tag-color:${tag.color}"></span>${escapeHTML(tag.name)}</button>`);
+        const realTrail = [
+          ...this.tagBaseTrail,
+          ...this.chain.slice(1).filter((doc) => !this.tagBaseTrail.some((ancestor) => ancestor.id === doc.id))
+        ];
+        realTrail.forEach((doc, index) => parts.push(
+          `<button type="button" class="zj-crumb${index === realTrail.length - 1 && !this.selectedHeadingId ? " zj-crumb--current" : ""}" data-tag-doc-id="${doc.id}" title="${this.chain.some((item) => item.id === doc.id) ? "定位到此层级" : "在普通模式中定位"}">${escapeHTML(doc.title)}</button>`
+        ));
+      }
+    } else if (this.columnMode() === "single") {
       parts.push(`<button type="button" class="zj-crumb${!this.singleColumnInsideNotebook && this.chain.length === 0 ? " zj-crumb--current" : ""}" data-crumb-level="-2" title="返回笔记本列表">笔记本</button>`);
       if (nb && (this.singleColumnInsideNotebook || this.chain.length > 0)) {
         parts.push(`<button type="button" class="zj-crumb${this.chain.length === 0 ? " zj-crumb--current" : ""}" data-crumb-level="-1" title="返回笔记本根部">${escapeHTML(nb.name)}</button>`);
@@ -666,9 +738,11 @@ export class FinderApp {
       parts.push(`<button type="button" class="zj-crumb" data-crumb-level="-1" title="返回笔记本根部">${escapeHTML(nb.name)}</button>`);
     }
     if (parts.length) {
-      this.chain.forEach((d, level) => parts.push(
-        `<button type="button" class="zj-crumb${level === this.chain.length - 1 && !this.selectedHeadingId ? " zj-crumb--current" : ""}" data-crumb-level="${level}" title="定位到此层级">${escapeHTML(d.title)}</button>`
-      ));
+      if (this.navigationSource !== "tags") {
+        this.chain.forEach((d, level) => parts.push(
+          `<button type="button" class="zj-crumb${level === this.chain.length - 1 && !this.selectedHeadingId ? " zj-crumb--current" : ""}" data-crumb-level="${level}" title="定位到此层级">${escapeHTML(d.title)}</button>`
+        ));
+      }
       const documentCrumbs = parts.join(`<span class="zj-crumb-sep">›</span>`);
       const headingTrail = this.currentHeadingTrail();
       const headingCrumbs = headingTrail.map((heading, index) =>
@@ -680,6 +754,10 @@ export class FinderApp {
       crumbs.querySelectorAll<HTMLElement>("[data-crumb-level]").forEach((crumb) => {
         crumb.addEventListener("click", () => this.navigateBreadcrumb(Number(crumb.dataset.crumbLevel)));
       });
+      crumbs.querySelector<HTMLElement>("[data-tag-root]")?.addEventListener("click", () => this.resetTagSelection());
+      crumbs.querySelectorAll<HTMLElement>("[data-tag-doc-id]").forEach((crumb) => {
+        crumb.addEventListener("click", () => void this.navigateTagBreadcrumb(crumb.dataset.tagDocId!));
+      });
       crumbs.querySelectorAll<HTMLElement>("[data-heading-id]").forEach((crumb) => {
         crumb.addEventListener("click", () => {
           if (crumb.dataset.headingId === this.selectedHeadingId) return;
@@ -688,11 +766,109 @@ export class FinderApp {
         });
       });
     } else {
-      crumbs.innerHTML = `<span class="zj-crumb-hint">单击展开与预览，双击打开笔记，点击图标可更换</span>`;
+      crumbs.innerHTML = `<span class="zj-crumb-hint">${this.navigationSource === "tags" ? "选择一个标签开始浏览" : "单击展开与预览，双击打开笔记，点击图标可更换"}</span>`;
     }
     bar.appendChild(crumbs);
     bar.appendChild(btns);
+    if (this.searchOpen) bar.appendChild(this.buildSearchPopover());
     return bar;
+  }
+
+  private buildSearchPopover(): HTMLElement {
+    const popover = document.createElement("div");
+    popover.className = "zj-search-popover";
+    popover.innerHTML = `
+      <div class="zj-search-field"><svg><use xlink:href="#iconSearch"></use></svg><input type="search" placeholder="搜索文档标题" value="${escapeHTML(this.searchQuery)}" autocomplete="off"></div>
+      <div class="zj-search-results"></div>`;
+    const input = popover.querySelector<HTMLInputElement>("input")!;
+    input.addEventListener("input", () => {
+      this.searchQuery = input.value;
+      window.clearTimeout(this.searchTimer);
+      this.searchTimer = window.setTimeout(() => void this.runSearch(), 160);
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        this.closeSearch();
+      } else if (event.key === "Enter" && this.searchResults[0]) {
+        event.preventDefault();
+        const doc = this.searchResults[0];
+        this.closeSearch();
+        void this.locateDocument(doc);
+      }
+    });
+    this.renderSearchResults(popover.querySelector<HTMLElement>(".zj-search-results")!);
+    window.requestAnimationFrame(() => input.focus({ preventScroll: true }));
+    return popover;
+  }
+
+  private renderSearchResults(target = this.root.querySelector<HTMLElement>(".zj-search-results")): void {
+    if (!target) return;
+    const query = this.searchQuery.trim();
+    if (!query) {
+      target.innerHTML = `<div class="zj-search-empty">输入文档标题开始搜索</div>`;
+      return;
+    }
+    if (this.searchLoading) {
+      target.innerHTML = `<div class="zj-search-empty">搜索中…</div>`;
+      return;
+    }
+    if (!this.searchResults.length) {
+      target.innerHTML = `<div class="zj-search-empty">没有匹配的文档</div>`;
+      return;
+    }
+    target.innerHTML = this.searchResults.map((doc, index) => {
+      const nb = this.notebooks.find((item) => item.id === doc.box);
+      return `<button type="button" class="zj-search-result" data-search-index="${index}">${iconHTML(doc, "zj-search-result-icon")}<span class="zj-search-result-main"><span>${escapeHTML(doc.title)}</span><small>${escapeHTML(nb?.name || "")}</small></span></button>`;
+    }).join("");
+    target.querySelectorAll<HTMLElement>("[data-search-index]").forEach((row) => {
+      row.addEventListener("click", () => {
+        const doc = this.searchResults[Number(row.dataset.searchIndex)];
+        if (!doc) return;
+        this.closeSearch();
+        void this.locateDocument(doc);
+      });
+    });
+  }
+
+  private runSearch = async (): Promise<void> => {
+    const query = this.searchQuery.trim();
+    const seq = ++this.searchSeq;
+    if (!query) {
+      this.searchResults = [];
+      this.searchLoading = false;
+      this.renderSearchResults();
+      return;
+    }
+    this.searchLoading = true;
+    this.renderSearchResults();
+    try {
+      const results = await api.searchDocs(query, this.shownNotebooks().map((nb) => nb.id));
+      if (seq !== this.searchSeq || !this.searchOpen) return;
+      this.searchResults = results;
+    } catch (error) {
+      if (seq !== this.searchSeq) return;
+      this.searchResults = [];
+      showMessage(`搜索失败：${(error as Error).message}`, 6000, "error");
+    } finally {
+      if (seq === this.searchSeq) {
+        this.searchLoading = false;
+        this.renderSearchResults();
+      }
+    }
+  };
+
+  private toggleSearch = (): void => {
+    this.searchOpen = !this.searchOpen;
+    if (!this.searchOpen) this.searchSeq += 1;
+    this.render();
+  };
+
+  private closeSearch(): void {
+    if (!this.searchOpen) return;
+    this.searchOpen = false;
+    this.searchSeq += 1;
+    this.render();
   }
 
   /** 面包屑既是层级提示，也是聚焦/栏位窗口模式下的返回导航。 */
@@ -734,6 +910,192 @@ export class FinderApp {
     this.selectedHeadingId = null;
     this.expandedColumnLevel = level;
     this.render(true);
+  }
+
+  private currentTag(): FinderTag | null {
+    return this.store.tags().find((tag) => tag.id === this.activeTagId) || null;
+  }
+
+  private buildTagColumn(): HTMLElement {
+    const col = document.createElement("div");
+    col.className = "zj-col zj-tag-col";
+    col.dataset.widthRole = "tags";
+    const list = document.createElement("div");
+    list.className = "zj-list zj-tag-list";
+    list.dataset.scrollKey = "__tags__";
+    const tags = this.store.tags();
+    if (!tags.length) list.innerHTML = `<div class="zj-empty">还没有标签，点击下方加号新建</div>`;
+    for (const tag of tags) {
+      const row = document.createElement("div");
+      row.className = `zj-tag-row${tag.id === this.activeTagId ? " zj-tag-row--active" : ""}`;
+      row.dataset.tagId = tag.id;
+      row.innerHTML = `<span class="zj-tag-dot" style="--zj-tag-color:${tag.color}"></span><span class="zj-tag-name" title="${escapeHTML(tag.name)}">${escapeHTML(tag.name)}</span><span class="zj-tag-count">${this.store.documentIdsForTag(tag.id).length}</span>`;
+      row.addEventListener("click", () => void this.loadTag(tag.id));
+      row.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.openTagMenu(tag, event);
+      });
+      list.appendChild(row);
+    }
+    const footer = document.createElement("div");
+    footer.className = "zj-footer";
+    footer.innerHTML = `<span class="zj-footer-hint">文档标签</span><button class="zj-fbtn" title="新建标签"><svg><use xlink:href="#iconAdd"></use></svg></button>`;
+    footer.querySelector("button")!.addEventListener("click", () => void this.createTag());
+    col.appendChild(list);
+    col.appendChild(footer);
+    return col;
+  }
+
+  private buildTagResultFooter(): HTMLElement {
+    const footer = document.createElement("div");
+    footer.className = "zj-footer zj-tag-result-footer";
+    footer.innerHTML = `<span class="zj-footer-hint">${this.tagDocs.length} 篇文档</span>`;
+    return footer;
+  }
+
+  private async createTag(assignDocId?: string): Promise<void> {
+    const value = await editTagDialog("新建标签");
+    if (!value) return;
+    if (this.store.tags().some((tag) => tag.name === value.name)) {
+      showMessage("已有同名标签", 4000, "error");
+      return;
+    }
+    const tag = this.store.createTag(value.name, value.color);
+    if (assignDocId) this.store.setDocumentTags(assignDocId, [...this.store.documentTagIds(assignDocId), tag.id]);
+    if (this.navigationSource === "tags") {
+      this.activeTagId = tag.id;
+      await this.loadTag(tag.id);
+    } else {
+      this.render();
+    }
+  }
+
+  private openTagMenu(tag: FinderTag, event: MouseEvent): void {
+    const menu = new Menu();
+    menu.addItem({
+      icon: "iconEdit",
+      label: "编辑标签",
+      click: () => void (async () => {
+        const value = await editTagDialog("编辑标签", tag);
+        if (!value) return;
+        if (this.store.tags().some((item) => item.id !== tag.id && item.name === value.name)) {
+          showMessage("已有同名标签", 4000, "error");
+          return;
+        }
+        this.store.updateTag(tag.id, value);
+        this.render();
+      })()
+    });
+    menu.addItem({
+      icon: "iconTrashcan",
+      label: "删除标签",
+      click: () => confirm("删除标签", `删除「${escapeHTML(tag.name)}」？文档本身不会受到影响。`, () => {
+        this.store.removeTag(tag.id);
+        if (this.activeTagId === tag.id) {
+          this.activeTagId = null;
+          this.resetTagSelection();
+        } else {
+          this.render();
+        }
+      })
+    });
+    menu.open({ x: event.clientX, y: event.clientY });
+  }
+
+  private loadTag = async (tagId: string): Promise<void> => {
+    const seq = ++this.tagLoadSeq;
+    this.activeTagId = tagId;
+    this.chain = [];
+    this.childLists = [];
+    this.tagBaseTrail = [];
+    this.selectedHeadingId = null;
+    this.expandedColumnLevel = 0;
+    this.resetPreview();
+    this.tagDocs = [];
+    this.render(true);
+    try {
+      const shown = new Set(this.shownNotebooks().map((nb) => nb.id));
+      const docs = await api.getDocsByIds(this.store.documentIdsForTag(tagId));
+      if (seq !== this.tagLoadSeq || this.destroyed || this.activeTagId !== tagId) return;
+      this.tagDocs = docs
+        .filter((doc) => shown.has(doc.box))
+        .sort((a, b) => a.title.localeCompare(b.title, "zh", { numeric: true }));
+      this.render(true);
+    } catch (error) {
+      if (seq === this.tagLoadSeq) showMessage(`读取标签文档失败：${(error as Error).message}`, 6000, "error");
+    }
+  };
+
+  private resetTagSelection(): void {
+    this.selectionSeq += 1;
+    this.chain = [];
+    this.childLists = [];
+    this.tagBaseTrail = [];
+    this.selectedHeadingId = null;
+    this.expandedColumnLevel = 0;
+    this.resetPreview();
+    this.render(true);
+  }
+
+  private async navigateTagBreadcrumb(docId: string): Promise<void> {
+    const level = this.chain.findIndex((doc) => doc.id === docId);
+    if (level >= 0) {
+      this.navigateBreadcrumb(level);
+      return;
+    }
+    const ancestor = this.tagBaseTrail.find((doc) => doc.id === docId);
+    if (ancestor) await this.locateDocument(ancestor);
+  }
+
+  private toggleTagMode = async (): Promise<void> => {
+    this.closeSearch();
+    if (this.navigationSource === "tags") {
+      const tail = this.chain[this.chain.length - 1];
+      if (tail) {
+        await this.locateDocument(tail);
+      } else {
+        this.navigationSource = "tree";
+        this.activeTagId = null;
+        this.tagDocs = [];
+        await this.fullRefresh(true);
+      }
+      return;
+    }
+    this.navigationSource = "tags";
+    this.activeTagId = null;
+    this.tagDocs = [];
+    this.chain = [];
+    this.childLists = [];
+    this.tagBaseTrail = [];
+    this.selectedHeadingId = null;
+    this.expandedColumnLevel = 0;
+    this.singleColumnInsideNotebook = false;
+    this.resetPreview();
+    this.render(true);
+  };
+
+  /** 搜索或标签祖先跳转后，恢复文档在真实笔记本层级中的位置。 */
+  private async locateDocument(doc: DocItem): Promise<void> {
+    const seq = ++this.selectionSeq;
+    try {
+      const trail = await api.getDocTrail(doc);
+      if (seq !== this.selectionSeq || this.destroyed) return;
+      this.navigationSource = "tree";
+      this.activeTagId = null;
+      this.tagDocs = [];
+      this.tagBaseTrail = [];
+      this.activeNotebook = doc.box;
+      this.store.setLastNotebook(doc.box);
+      this.chain = trail.length ? trail : [doc];
+      this.childLists = [];
+      this.selectedHeadingId = null;
+      this.expandedColumnLevel = Math.max(0, this.chain.length - 1);
+      this.singleColumnInsideNotebook = this.columnMode() === "single";
+      await this.fullRefresh(true);
+    } catch (error) {
+      if (seq === this.selectionSeq) showMessage(`定位文档失败：${(error as Error).message}`, 6000, "error");
+    }
   }
 
   /**
@@ -1045,6 +1407,9 @@ export class FinderApp {
   /** 当前层的父级上下文：0 为笔记本根，其余层由 chain[level - 1] 统摄。 */
   private contextAtLevel(level: number): ColumnCtx | null {
     if (level === 0) {
+      if (this.navigationSource === "tags" && this.activeTagId) {
+        return { key: `__tag_${this.activeTagId}__`, box: "", parentDoc: null, title: this.currentTag()?.name || "标签", virtual: "tag" };
+      }
       const nb = this.shownNotebooks().find((item) => item.id === this.activeNotebook);
       return nb ? { key: nb.id, box: nb.id, parentDoc: null, title: nb.name } : null;
     }
@@ -1070,7 +1435,7 @@ export class FinderApp {
       return col;
     }
 
-    const items = sortItems(this.itemsOf(ctx), this.prefFor(ctx));
+    const items = ctx.virtual ? this.tagDocs : sortItems(this.itemsOf(ctx), this.prefFor(ctx));
     if (!items.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
     const selected = this.chain[level];
     for (const item of items) {
@@ -1087,9 +1452,9 @@ export class FinderApp {
       }
       list.appendChild(branch);
     }
-    this.bindDropTarget(list, ctx, null);
+    if (!ctx.virtual) this.bindDropTarget(list, ctx, null);
     col.appendChild(list);
-    col.appendChild(level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx));
+    col.appendChild(ctx.virtual ? this.buildTagResultFooter() : (level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx)));
     return col;
   }
 
@@ -1113,7 +1478,7 @@ export class FinderApp {
       return col;
     }
 
-    const items = sortItems(this.itemsOf(ctx), this.prefFor(ctx));
+    const items = ctx.virtual ? this.tagDocs : sortItems(this.itemsOf(ctx), this.prefFor(ctx));
     if (!items.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
     const selected = this.chain[level];
     for (const item of items) {
@@ -1129,9 +1494,9 @@ export class FinderApp {
       }
       list.appendChild(branch);
     }
-    this.bindDropTarget(list, ctx, null);
+    if (!ctx.virtual) this.bindDropTarget(list, ctx, null);
     col.appendChild(list);
-    col.appendChild(level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx));
+    col.appendChild(ctx.virtual ? this.buildTagResultFooter() : (level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx)));
     return col;
   }
 
@@ -1255,16 +1620,18 @@ export class FinderApp {
     if (sel && sel.id === item.id) {
       el.classList.add(level === this.chain.length - 1 ? "zj-item--active" : "zj-item--selected");
     }
-    el.draggable = true;
+    el.draggable = !ctx.virtual;
     el.dataset.id = item.id;
     if (options.treeDepth) {
       el.classList.add("zj-item--tree-child");
       el.style.setProperty("--zj-tree-depth", String(options.treeDepth));
     }
     const expanded = !!options.expanded;
+    const assignedTags = this.store.tags().filter((tag) => this.store.documentTagIds(item.id).includes(tag.id));
     el.innerHTML = `
       ${iconHTML(item)}
       <span class="zj-item-title" title="${escapeHTML(item.title)}">${escapeHTML(item.title)}</span>
+      ${assignedTags.length ? `<span class="zj-item-tags" title="${escapeHTML(assignedTags.map((tag) => tag.name).join("、"))}">${assignedTags.slice(0, 3).map((tag) => `<span class="zj-tag-dot" style="--zj-tag-color:${tag.color}"></span>`).join("")}</span>` : ""}
       ${item.subFileCount > 0
         ? `<span class="zj-item-sub"><span class="zj-item-count">${item.subFileCount}</span><svg class="zj-chevron"><use xlink:href="#${expanded ? "iconDown" : "iconRight"}"></use></svg></span>`
         : ""}`;
@@ -1302,24 +1669,27 @@ export class FinderApp {
       });
     }
 
-    el.addEventListener("dragstart", (e) => {
-      this.dragging = { kind: "doc", item, fromKey: ctx.key };
-      el.classList.add("zj-item--dragging");
-      e.dataTransfer!.effectAllowed = "move";
-      e.dataTransfer!.setData("text/plain", item.id);
-    });
-    el.addEventListener("dragend", () => {
-      this.dragging = null;
-      this.clearDropMarks();
-      el.classList.remove("zj-item--dragging");
-    });
-    this.bindDropTarget(el, ctx, item);
+    if (!ctx.virtual) {
+      el.addEventListener("dragstart", (e) => {
+        this.dragging = { kind: "doc", item, fromKey: ctx.key };
+        el.classList.add("zj-item--dragging");
+        e.dataTransfer!.effectAllowed = "move";
+        e.dataTransfer!.setData("text/plain", item.id);
+      });
+      el.addEventListener("dragend", () => {
+        this.dragging = null;
+        this.clearDropMarks();
+        el.classList.remove("zj-item--dragging");
+      });
+      this.bindDropTarget(el, ctx, item);
+    }
     return el;
   }
 
   /** 某一层当前显示顺序的完整条目列表；第 0 层为第二栏全部分组按显示顺序拼接。 */
   private displayedColumn(level: number): DocItem[] {
     if (level === 0) {
+      if (this.navigationSource === "tags") return this.tagDocs;
       if (this.finderMode() || this.columnMode() !== "all") {
         const nb = this.shownNotebooks().find((item) => item.id === this.activeNotebook);
         if (!nb) return [];
@@ -1354,7 +1724,22 @@ export class FinderApp {
     e.preventDefault();
     e.stopPropagation();
 
-    const singleNotebookList = this.columnMode() === "single" && !this.singleColumnInsideNotebook;
+    if (this.navigationSource === "tags" && this.chain.length === 0) {
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        const tags = this.store.tags();
+        if (!tags.length) return;
+        const current = tags.findIndex((tag) => tag.id === this.activeTagId);
+        const index = edgeJump
+          ? (e.key === "ArrowDown" ? tags.length - 1 : 0)
+          : (current < 0 ? 0 : current + (e.key === "ArrowDown" ? 1 : -1));
+        if (index >= 0 && index < tags.length && index !== current) void this.loadTag(tags[index].id);
+      } else if (e.key === "ArrowRight" && this.tagDocs[0]) {
+        void this.selectItem(0, this.tagDocs[0], true);
+      }
+      return;
+    }
+
+    const singleNotebookList = this.navigationSource === "tree" && this.columnMode() === "single" && !this.singleColumnInsideNotebook;
     // 未进入文档层级时，方向键在笔记本列表上移动。
     if (this.chain.length === 0 && (this.columnMode() !== "single" || singleNotebookList)) {
       const shown = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY));
@@ -1402,6 +1787,10 @@ export class FinderApp {
       if (this.chain.length > 1) {
         void this.selectItem(this.chain.length - 2, this.chain[this.chain.length - 2], true);
       } else if (this.chain.length === 1) {
+        if (this.navigationSource === "tags") {
+          this.resetTagSelection();
+          return;
+        }
         this.selectionSeq += 1;
         this.chain = [];
         this.childLists = [];
@@ -1421,17 +1810,28 @@ export class FinderApp {
     }
   };
 
-  /** 与岁时记一致：当前页签可见即可按 S；所有编辑区和对话框都优先保留正常输入。 */
-  private onSettingsKeyDown = (event: KeyboardEvent): void => {
+  /** 单键 S/F 仅在可见访达页签的非编辑状态生效。 */
+  private onPanelShortcutKeyDown = (event: KeyboardEvent): void => {
     const bounds = this.root.getBoundingClientRect();
-    if (!this.root.isConnected || bounds.width <= 0 || bounds.height <= 0 || !isSettingsShortcut(event)) return;
+    if (!this.root.isConnected || bounds.width <= 0 || bounds.height <= 0) return;
+    const settingsShortcut = isSettingsShortcut(event);
+    const searchShortcut = isSearchShortcut(event);
+    if (!settingsShortcut && !searchShortcut) return;
     const editorSelector = "input, textarea, select, [contenteditable=true], .b3-dialog";
     const target = event.target as HTMLElement;
     if (document.querySelector(".b3-dialog")) return;
     if (target.closest(editorSelector) || (document.activeElement as HTMLElement | null)?.closest(editorSelector)) return;
     event.preventDefault();
     event.stopPropagation();
-    this.openSettings();
+    if (settingsShortcut) this.openSettings();
+    else if (!this.searchOpen) this.toggleSearch();
+  };
+
+  private onDocumentPointerDown = (event: PointerEvent): void => {
+    if (!this.searchOpen) return;
+    const target = event.target as HTMLElement;
+    if (target.closest(".zj-search-popover, [data-role=search]")) return;
+    this.closeSearch();
   };
 
   private openSettings = (): void => {
@@ -1544,11 +1944,15 @@ export class FinderApp {
     const headingsPromise = this.store.data.settings.showHeadings
       ? api.listHeadings(item.id).catch(() => [])
       : Promise.resolve<HeadingItem[]>([]);
+    const tagTrailPromise = this.navigationSource === "tags" && level === 0
+      ? api.getDocTrail(item).catch(() => [item])
+      : Promise.resolve<DocItem[] | null>(null);
     try {
-      const [children, headings] = await Promise.all([childrenPromise, headingsPromise]);
+      const [children, headings, tagTrail] = await Promise.all([childrenPromise, headingsPromise, tagTrailPromise]);
       if (seq !== this.selectionSeq || this.destroyed) return;
       if (item.subFileCount > 0) this.childLists[level] = children;
       if (this.store.data.settings.showHeadings) this.headingLists.set(item.id, headings);
+      if (tagTrail) this.tagBaseTrail = tagTrail;
     } catch (err) {
       if (seq !== this.selectionSeq || this.destroyed) return;
       showMessage(`读取文档层级失败：${(err as Error).message}`, 6000, "error");
@@ -1585,6 +1989,7 @@ export class FinderApp {
   }
 
   private itemsOf(ctx: ColumnCtx): DocItem[] {
+    if (ctx.virtual === "tag") return this.tagDocs;
     if (!ctx.parentDoc) return this.rootLists.get(ctx.box) || [];
     const level = this.chain.findIndex((d) => d.id === ctx.parentDoc!.id);
     return level >= 0 ? this.childLists[level] || [] : [];
@@ -1599,15 +2004,28 @@ export class FinderApp {
     });
     menu.addSeparator();
     menu.addItem({
+      icon: "iconTags",
+      label: "设置标签…",
+      click: () => void this.assignTags(item)
+    });
+    menu.addItem({
+      icon: "iconAdd",
+      label: "新建标签并添加…",
+      click: () => void this.createTag(item.id)
+    });
+    menu.addSeparator();
+    menu.addItem({
       icon: "iconAdd",
       label: "新建子文档",
       click: () => void this.createDocIn({ key: item.id, box: item.box, parentDoc: item, title: item.title })
     });
-    menu.addItem({
-      icon: "iconAdd",
-      label: "新建同级文档",
-      click: () => void this.createDocIn(ctx)
-    });
+    if (!ctx.virtual) {
+      menu.addItem({
+        icon: "iconAdd",
+        label: "新建同级文档",
+        click: () => void this.createDocIn(ctx)
+      });
+    }
     menu.addSeparator();
     menu.addItem({
       icon: "iconEdit",
@@ -1629,13 +2047,29 @@ export class FinderApp {
           `将删除「${escapeHTML(item.title)}」${item.subFileCount > 0 ? "及其全部子文档" : ""}，可在 数据历史 中恢复。`,
           () => {
             void api.removeDocByID(item.id)
-              .then(() => this.fullRefresh())
+              .then(() => {
+                this.store.forgetDocument(item.id);
+                return this.fullRefresh();
+              })
               .catch((err) => showMessage(`删除失败：${(err as Error).message}`, 6000, "error"));
           }
         );
       }
     });
     menu.open({ x: e.clientX, y: e.clientY });
+  }
+
+  private async assignTags(item: DocItem): Promise<void> {
+    const tags = this.store.tags();
+    if (!tags.length) {
+      await this.createTag(item.id);
+      return;
+    }
+    const selected = await assignTagsDialog(item.title, tags, this.store.documentTagIds(item.id));
+    if (!selected) return;
+    this.store.setDocumentTags(item.id, selected);
+    if (this.navigationSource === "tags" && this.activeTagId) await this.loadTag(this.activeTagId);
+    else this.render();
   }
 
   private openNotebookMenu(ctx: ColumnCtx, nb: NotebookInfo, e: MouseEvent, cellEl: HTMLElement): void {

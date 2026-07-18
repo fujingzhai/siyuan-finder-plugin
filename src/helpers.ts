@@ -152,9 +152,22 @@ type SettingsShortcutEvent = Pick<
   "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "isComposing"
 >;
 
+export type PlainPanelShortcutEvent = SettingsShortcutEvent;
+
 /** 面板内的单键设置入口；编辑状态由调用方依据事件目标排除。 */
 export function isSettingsShortcut(event: SettingsShortcutEvent): boolean {
   return event.key.toLowerCase() === "s"
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.altKey
+    && !event.shiftKey
+    && !event.repeat
+    && !event.isComposing;
+}
+
+/** 面板内的单键搜索入口；与 S 一样由调用方排除编辑器和弹窗。 */
+export function isSearchShortcut(event: PlainPanelShortcutEvent): boolean {
+  return event.key.toLowerCase() === "f"
     && !event.metaKey
     && !event.ctrlKey
     && !event.altKey

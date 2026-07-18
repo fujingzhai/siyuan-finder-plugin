@@ -28,6 +28,56 @@ interface RawFile {
   subFileCount: number;
 }
 
+interface RawDocRow {
+  id: string;
+  content: string;
+  box: string;
+  path: string;
+  created: string;
+  updated: string;
+  ial?: string;
+  subFileCount: number | string;
+}
+
+function sqlText(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function parseSiYuanTime(value: string): number {
+  if (!/^\d{14}$/.test(value || "")) return 0;
+  const stamp = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}T${value.slice(8, 10)}:${value.slice(10, 12)}:${value.slice(12, 14)}`;
+  return Math.floor(new Date(stamp).getTime() / 1000) || 0;
+}
+
+function iconFromIAL(ial = ""): string {
+  return ial.match(/\bicon="([^"]*)"/)?.[1] || "";
+}
+
+function rowsToDocs(rows: RawDocRow[]): DocItem[] {
+  return rows.map((row, index) => ({
+    id: row.id,
+    title: row.content || "未命名文档",
+    icon: iconFromIAL(row.ial),
+    path: row.path,
+    box: row.box,
+    ctime: parseSiYuanTime(row.created),
+    mtime: parseSiYuanTime(row.updated),
+    subFileCount: Number(row.subFileCount) || 0,
+    nativeIndex: index
+  }));
+}
+
+function docSelect(where: string, order: string, limit: number): string {
+  return `SELECT b.id, b.content, b.box, b.path, b.created, b.updated, b.ial,
+    (SELECT COUNT(*) FROM blocks c
+      WHERE c.type = 'd' AND c.box = b.box
+      AND c.path LIKE substr(b.path, 1, length(b.path) - 3) || '/%'
+      AND (length(c.path) - length(replace(c.path, '/', ''))) =
+          (length(b.path) - length(replace(b.path, '/', ''))) + 1
+    ) AS subFileCount
+    FROM blocks b WHERE b.type = 'd' AND ${where} ${order} LIMIT ${Math.max(1, Math.min(300, limit))}`;
+}
+
 /** 列出笔记本根（path="/"）或某文档（path=其 .sy 路径）下的直接子文档，顺序为思源文档树原生顺序。 */
 export async function listDocs(notebook: string, path: string): Promise<DocItem[]> {
   const data = await kernel<{ files: RawFile[]; box: string }>("/api/filetree/listDocsByPath", {
@@ -45,6 +95,44 @@ export async function listDocs(notebook: string, path: string): Promise<DocItem[
     subFileCount: f.subFileCount,
     nativeIndex: i
   }));
+}
+
+/** 只按文档标题搜索；内容块不会进入结果。 */
+export async function searchDocs(keyword: string, notebooks: string[], limit = 80): Promise<DocItem[]> {
+  const query = keyword.trim();
+  if (!query || !notebooks.length) return [];
+  const boxes = notebooks.map(sqlText).join(", ");
+  const contains = sqlText(`%${query}%`);
+  const exact = sqlText(query);
+  const prefix = sqlText(`${query}%`);
+  const rows = await kernel<RawDocRow[]>("/api/query/sql", {
+    stmt: docSelect(
+      `b.box IN (${boxes}) AND b.content LIKE ${contains}`,
+      `ORDER BY CASE WHEN b.content = ${exact} THEN 0 WHEN b.content LIKE ${prefix} THEN 1 ELSE 2 END, b.updated DESC`,
+      limit
+    )
+  });
+  return rowsToDocs(rows || []);
+}
+
+/** 按 ID 批量恢复文档元数据，并保持调用方给出的顺序。 */
+export async function getDocsByIds(ids: string[]): Promise<DocItem[]> {
+  const unique = [...new Set(ids)].filter((id) => /^[0-9]{14}-[a-z0-9]{7}$/.test(id));
+  if (!unique.length) return [];
+  const rows = await kernel<RawDocRow[]>("/api/query/sql", {
+    stmt: docSelect(`b.id IN (${unique.map(sqlText).join(", ")})`, "", unique.length)
+  });
+  const byId = new Map(rowsToDocs(rows || []).map((doc) => [doc.id, doc]));
+  return unique.map((id) => byId.get(id)).filter((doc): doc is DocItem => !!doc);
+}
+
+/** 根据 .sy 路径恢复文档的真实祖先链（包含文档本身）。 */
+export async function getDocTrail(doc: DocItem): Promise<DocItem[]> {
+  const ids = doc.path.split("/")
+    .map((part) => part.replace(/\.sy$/, ""))
+    .filter((id) => /^[0-9]{14}-[a-z0-9]{7}$/.test(id));
+  if (!ids.includes(doc.id)) ids.push(doc.id);
+  return getDocsByIds(ids);
 }
 
 /** 一次查询全部笔记本的一级文档数量，避免访达模式为了显示计数而加载每个根列表。 */

@@ -29,6 +29,14 @@ export interface HeadingItem {
   level: number;
 }
 
+/** 访达插件自己的文档标签；不向思源正文写入 #标签#。 */
+export interface FinderTag {
+  id: string;
+  name: string;
+  color: string;
+  sort: number;
+}
+
 export type SortBy =
   | "doctree"
   | "nameAsc"
@@ -64,6 +72,10 @@ export interface StoreData {
   settings: Settings;
   /** key = 笔记本 id（第一层）、父文档 id（更深层）或 NOTEBOOKS_KEY（笔记本栏） */
   sortPrefs: Record<string, SortPref>;
+  /** 插件专属标签定义。 */
+  tags: FinderTag[];
+  /** 文档 ID → 标签 ID；文档移动、改名后仍保持关联。 */
+  docTags: Record<string, string[]>;
   /** 面板运行状态（上次定位的笔记本等） */
   state: {
     lastNotebook?: string;

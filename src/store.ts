@@ -1,5 +1,5 @@
 import type { Plugin } from "siyuan";
-import type { SortBy, SortPref, Settings, StoreData } from "./types";
+import type { FinderTag, SortBy, SortPref, Settings, StoreData } from "./types";
 import { normalizeColumnMode } from "./helpers";
 
 const DATA_FILE = "finder.json";
@@ -20,6 +20,8 @@ const DEFAULT_DATA: StoreData = {
     showHeadings: false
   },
   sortPrefs: {},
+  tags: [],
+  docTags: {},
   state: { columnWidths: {} }
 };
 
@@ -47,6 +49,8 @@ export class Store {
     this.data = {
       settings,
       sortPrefs: raw.sortPrefs || {},
+      tags: Array.isArray(raw.tags) ? raw.tags : [],
+      docTags: raw.docTags && typeof raw.docTags === "object" ? raw.docTags : {},
       state: {
         ...(raw.state || {}),
         columnWidths: raw.state?.columnWidths || {}
@@ -143,6 +147,64 @@ export class Store {
     const widths = this.data.state.columnWidths;
     if (!widths || !(key in widths)) return;
     delete widths[key];
+    this.save();
+  }
+
+  tags(): FinderTag[] {
+    return [...this.data.tags].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, "zh"));
+  }
+
+  createTag(name: string, color: string): FinderTag {
+    const tag: FinderTag = {
+      id: `tag-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      name: name.trim(),
+      color,
+      sort: this.data.tags.length
+    };
+    this.data.tags.push(tag);
+    this.save();
+    return tag;
+  }
+
+  updateTag(id: string, patch: Pick<FinderTag, "name" | "color">): void {
+    const tag = this.data.tags.find((item) => item.id === id);
+    if (!tag) return;
+    tag.name = patch.name.trim();
+    tag.color = patch.color;
+    this.save();
+  }
+
+  removeTag(id: string): void {
+    this.data.tags = this.data.tags.filter((tag) => tag.id !== id);
+    for (const [docId, tagIds] of Object.entries(this.data.docTags)) {
+      const next = tagIds.filter((tagId) => tagId !== id);
+      if (next.length) this.data.docTags[docId] = next;
+      else delete this.data.docTags[docId];
+    }
+    this.save();
+  }
+
+  documentTagIds(docId: string): string[] {
+    return [...(this.data.docTags[docId] || [])];
+  }
+
+  setDocumentTags(docId: string, tagIds: string[]): void {
+    const valid = new Set(this.data.tags.map((tag) => tag.id));
+    const next = [...new Set(tagIds)].filter((id) => valid.has(id));
+    if (next.length) this.data.docTags[docId] = next;
+    else delete this.data.docTags[docId];
+    this.save();
+  }
+
+  documentIdsForTag(tagId: string): string[] {
+    return Object.entries(this.data.docTags)
+      .filter(([, tagIds]) => tagIds.includes(tagId))
+      .map(([docId]) => docId);
+  }
+
+  forgetDocument(docId: string): void {
+    if (!(docId in this.data.docTags)) return;
+    delete this.data.docTags[docId];
     this.save();
   }
 }

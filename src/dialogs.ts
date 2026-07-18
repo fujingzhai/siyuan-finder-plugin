@@ -1,6 +1,6 @@
 import { Dialog } from "siyuan";
 import { listDocs, lsNotebooks } from "./api";
-import type { NotebookInfo, Settings } from "./types";
+import type { FinderTag, NotebookInfo, Settings } from "./types";
 import { escapeHTML, iconHTML, notebookIconHTML } from "./render";
 
 /** 简单文本输入对话框，取消返回 null。 */
@@ -45,6 +45,115 @@ export function textPrompt(title: string, value = "", placeholder = ""): Promise
       input.focus();
       input.select();
     }, 80);
+  });
+}
+
+export const TAG_COLORS = [
+  "#d23f31", "#e77b24", "#d5a800", "#4e9a51",
+  "#348c8c", "#3478c5", "#7867c7", "#b34f87", "#777777"
+];
+
+/** 新建或修改插件标签；颜色来自固定色板，避免任意样式注入。 */
+export function editTagDialog(
+  title: string,
+  initial?: Pick<FinderTag, "name" | "color">
+): Promise<{ name: string; color: string } | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value: { name: string; color: string } | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    let color = TAG_COLORS.includes(initial?.color || "") ? initial!.color : TAG_COLORS[0];
+    const dialog = new Dialog({
+      title,
+      width: "390px",
+      content: `
+        <div class="b3-dialog__content zj-tag-editor">
+          <input class="b3-text-field fn__block" data-role="tag-name" placeholder="标签名称" value="${escapeHTML(initial?.name || "")}">
+          <div class="zj-tag-palette" aria-label="标签颜色">
+            ${TAG_COLORS.map((item) => `<button type="button" class="zj-tag-swatch${item === color ? " zj-tag-swatch--active" : ""}" data-color="${item}" style="--zj-tag-color:${item}" title="选择颜色"></button>`).join("")}
+          </div>
+        </div>
+        <div class="b3-dialog__action">
+          <button class="b3-button b3-button--cancel">取消</button>
+          <div class="fn__space"></div>
+          <button class="b3-button b3-button--text">确定</button>
+        </div>`,
+      destroyCallback: () => done(null)
+    });
+    const input = dialog.element.querySelector<HTMLInputElement>("[data-role=tag-name]")!;
+    const [cancel, ok] = Array.from(dialog.element.querySelectorAll<HTMLButtonElement>(".b3-dialog__action .b3-button"));
+    dialog.element.querySelectorAll<HTMLElement>("[data-color]").forEach((swatch) => {
+      swatch.addEventListener("click", () => {
+        color = swatch.dataset.color!;
+        dialog.element.querySelectorAll(".zj-tag-swatch--active").forEach((item) => item.classList.remove("zj-tag-swatch--active"));
+        swatch.classList.add("zj-tag-swatch--active");
+      });
+    });
+    const submit = () => {
+      const name = input.value.trim();
+      if (!name) return;
+      done({ name, color });
+      dialog.destroy();
+    };
+    cancel.addEventListener("click", () => dialog.destroy());
+    ok.addEventListener("click", submit);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        submit();
+      }
+    });
+    window.setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 80);
+  });
+}
+
+/** 给一篇文档勾选一个或多个插件标签。 */
+export function assignTagsDialog(
+  docTitle: string,
+  tags: FinderTag[],
+  selectedIds: string[]
+): Promise<string[] | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value: string[] | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const selected = new Set(selectedIds);
+    const dialog = new Dialog({
+      title: `设置标签 · ${docTitle}`,
+      width: "420px",
+      content: `
+        <div class="b3-dialog__content zj-tag-assign-list">
+          ${tags.map((tag) => `
+            <label class="b3-label zj-tag-assign-row">
+              <input type="checkbox" class="b3-switch fn__flex-center" data-tag-id="${tag.id}" ${selected.has(tag.id) ? "checked" : ""}>
+              <span class="zj-tag-dot" style="--zj-tag-color:${tag.color}"></span>
+              <span>${escapeHTML(tag.name)}</span>
+            </label>`).join("") || `<div class="zj-picker-loading">尚未建立标签</div>`}
+        </div>
+        <div class="b3-dialog__action">
+          <button class="b3-button b3-button--cancel">取消</button>
+          <div class="fn__space"></div>
+          <button class="b3-button b3-button--text">保存</button>
+        </div>`,
+      destroyCallback: () => done(null)
+    });
+    const [cancel, ok] = Array.from(dialog.element.querySelectorAll<HTMLButtonElement>(".b3-dialog__action .b3-button"));
+    cancel.addEventListener("click", () => dialog.destroy());
+    ok.addEventListener("click", () => {
+      const ids = Array.from(dialog.element.querySelectorAll<HTMLInputElement>("[data-tag-id]:checked"))
+        .map((input) => input.dataset.tagId!);
+      done(ids);
+      dialog.destroy();
+    });
   });
 }
 

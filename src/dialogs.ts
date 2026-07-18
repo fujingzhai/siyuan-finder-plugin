@@ -185,11 +185,12 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
 export function openSettingsDialog(
   notebooks: NotebookInfo[],
   settings: Settings,
-  onSave: (patch: Partial<Settings>) => void
+  onSave: (patch: Partial<Settings>) => void,
+  onClose?: () => void
 ): void {
   const showAll = settings.notebooks.length === 0;
   const columnModeOptions = [
-    ["all", "展开模式（默认）"],
+    ["all", "展开模式"],
     ["single", "聚焦模式"]
   ].map(([value, label]) =>
     `<option value="${value}" ${settings.columnMode === value ? "selected" : ""}>${label}</option>`
@@ -206,63 +207,70 @@ export function openSettingsDialog(
 
   const dialog = new Dialog({
     title: "访达设置",
-    width: "420px",
+    width: "780px",
+    destroyCallback: onClose,
     content: `
-      <div class="b3-dialog__content">
-        <div class="zj-settings-caption">启动行为</div>
-        <label class="b3-label zj-settings-option">
-          <input type="checkbox" class="b3-switch fn__flex-center" data-role="auto-open"
-            ${settings.autoOpen ? "checked" : ""}>
-          <span>
-            <strong>始终打开访达面板</strong>
-            <small>每次启动思源时自动打开一次；本次使用中手动关闭后不会再次打开。</small>
-          </span>
-        </label>
-        <div class="zj-settings-caption">展开模式的常驻栏位</div>
-        <div class="zj-settings-modes">
-          <label class="b3-label zj-settings-mode">
-            <input type="radio" name="zj-root-mode" value="finder"
-              ${settings.rootMode === "finder" ? "checked" : ""}>
-            <span>
-              <strong>仅笔记本常驻</strong>
-              <small>展开时保留笔记本栏，文档继续逐层向右展开。</small>
-            </span>
-          </label>
-          <label class="b3-label zj-settings-mode">
-            <input type="radio" name="zj-root-mode" value="persistentRoots"
-              ${settings.rootMode !== "finder" ? "checked" : ""}>
-            <span>
-              <strong>笔记本与一级笔记常驻</strong>
-              <small>展开时让笔记本与一级笔记共同常驻。</small>
-            </span>
-          </label>
+      <div class="b3-dialog__content zj-settings-content">
+        <div class="zj-settings-layout">
+          <section class="zj-settings-main">
+            <div class="zj-settings-caption">启动行为</div>
+            <label class="b3-label zj-settings-option">
+              <input type="checkbox" class="b3-switch fn__flex-center" data-role="auto-open"
+                ${settings.autoOpen ? "checked" : ""}>
+              <span>
+                <strong>始终打开访达面板</strong>
+                <small>每次启动思源时自动打开一次；本次使用中手动关闭后不会再次打开。</small>
+              </span>
+            </label>
+            <div class="zj-settings-caption">展开模式的常驻栏位</div>
+            <div class="zj-settings-modes">
+              <label class="b3-label zj-settings-mode">
+                <input type="radio" name="zj-root-mode" value="finder"
+                  ${settings.rootMode === "finder" ? "checked" : ""}>
+                <span>
+                  <strong>仅笔记本常驻</strong>
+                  <small>展开时保留笔记本栏，文档继续逐层向右展开。</small>
+                </span>
+              </label>
+              <label class="b3-label zj-settings-mode">
+                <input type="radio" name="zj-root-mode" value="persistentRoots"
+                  ${settings.rootMode !== "finder" ? "checked" : ""}>
+                <span>
+                  <strong>笔记本与一级笔记常驻</strong>
+                  <small>展开时让笔记本与一级笔记共同常驻。</small>
+                </span>
+              </label>
+            </div>
+            <div class="zj-settings-caption">浏览方式</div>
+            <label class="b3-label zj-settings-option zj-settings-select-row">
+              <span>
+                <strong>栏位显示</strong>
+                <small>展开模式保留层级上下文；聚焦模式只保留当前一栏。</small>
+              </span>
+              <select class="b3-select" data-role="column-mode">${columnModeOptions}</select>
+            </label>
+            <label class="b3-label zj-settings-option">
+              <input type="checkbox" class="b3-switch fn__flex-center" data-role="fit-all-columns"
+                ${settings.fitAllColumns ? "checked" : ""}>
+              <span>
+                <strong>整面板显示全部栏位</strong>
+                <small>关闭后导航栏保持宽度、可横向滚动，预览始终固定在右侧。</small>
+              </span>
+            </label>
+            <label class="b3-label zj-settings-option">
+              <input type="checkbox" class="b3-switch fn__flex-center" data-role="show-headings"
+                ${settings.showHeadings ? "checked" : ""}>
+              <span>
+                <strong>标题大纲栏</strong>
+                <small>在文档栏之后显示正文标题；选择标题时只预览该标题范围。默认关闭。</small>
+              </span>
+            </label>
+          </section>
+          <section class="zj-settings-notebooks">
+            <div class="zj-settings-caption">显示的笔记本</div>
+            <div class="zj-settings-list">${rows}</div>
+          </section>
         </div>
-        <div class="zj-settings-caption">浏览方式</div>
-        <label class="b3-label zj-settings-option zj-settings-select-row">
-          <span>
-            <strong>栏位显示</strong>
-            <small>展开模式保留层级上下文；聚焦模式只保留当前一栏。</small>
-          </span>
-          <select class="b3-select" data-role="column-mode">${columnModeOptions}</select>
-        </label>
-        <label class="b3-label zj-settings-option">
-          <input type="checkbox" class="b3-switch fn__flex-center" data-role="fit-all-columns"
-            ${settings.fitAllColumns ? "checked" : ""}>
-          <span>
-            <strong>整面板显示全部栏位</strong>
-            <small>默认开启并自动收纳；关闭后导航栏保持宽度、可横向滚动，预览始终固定在右侧。</small>
-          </span>
-        </label>
-        <label class="b3-label zj-settings-option">
-          <input type="checkbox" class="b3-switch fn__flex-center" data-role="show-headings"
-            ${settings.showHeadings ? "checked" : ""}>
-          <span>
-            <strong>标题大纲栏</strong>
-            <small>在文档栏之后显示正文标题；选择标题时只预览该标题范围。默认关闭。</small>
-          </span>
-        </label>
-        <div class="zj-settings-caption">显示的笔记本</div>
-        <div class="zj-settings-list">${rows}</div>
       </div>
       <div class="b3-dialog__action">
         <button class="b3-button b3-button--cancel">取消</button>

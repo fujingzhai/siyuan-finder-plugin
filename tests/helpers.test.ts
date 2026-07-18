@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  clampScrollablePreviewWidth,
   headingSectionBounds,
   headingAncestorIds,
   headingTreeDepths,
@@ -11,6 +12,7 @@ import {
   normalizeColumnMode,
   resizePair,
   selectionRevealSelector,
+  shouldShowInlineChildren,
   shouldCreatePanel,
   shouldRefreshForWs,
   visibleDocumentLevel,
@@ -70,6 +72,16 @@ test("expand mode opens a new column only for an inline branch", () => {
   assert.equal(nextExpandedColumnLevel(0, 1, true, false), 0);
   assert.equal(nextExpandedColumnLevel(2, 2, false, false), 2);
   assert.equal(nextExpandedColumnLevel(3, 1, false, true), 1);
+  assert.equal(shouldShowInlineChildren(0, 0), true);
+  assert.equal(shouldShowInlineChildren(0, 1), false);
+  assert.equal(shouldShowInlineChildren(2, 2), true);
+});
+
+test("scrolling layout preserves the preview and never creates blank navigation space", () => {
+  assert.equal(clampScrollablePreviewWidth(1600, 600, 500), 1000);
+  assert.equal(clampScrollablePreviewWidth(1600, 1200, 500), 500);
+  assert.equal(clampScrollablePreviewWidth(1600, 2200, 100), 420);
+  assert.equal(clampScrollablePreviewWidth(1600, 2200, 1500), 1320);
 });
 
 test("heading preview ends at the next peer or ancestor heading", () => {

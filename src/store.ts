@@ -138,4 +138,11 @@ export class Store {
     widths[key] = Math.round(width);
     this.save();
   }
+
+  clearColumnWidth(key: string): void {
+    const widths = this.data.state.columnWidths;
+    if (!widths || !(key in widths)) return;
+    delete widths[key];
+    this.save();
+  }
 }

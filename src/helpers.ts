@@ -67,6 +67,11 @@ export function nextExpandedColumnLevel(
   return Math.min(currentLevel, selectedLevel);
 }
 
+/** 已经在右栏成为主项的子文档，不再在父栏重复展开。 */
+export function shouldShowInlineChildren(columnLevel: number, expandedColumnLevel: number): boolean {
+  return columnLevel >= expandedColumnLevel;
+}
+
 /** 拖动分栏线时维持两侧总宽，并同时尊重各自最小宽度。 */
 export function resizePair(
   left: number,
@@ -78,6 +83,25 @@ export function resizePair(
   const total = left + right;
   const nextLeft = Math.min(total - rightMin, Math.max(leftMin, left + delta));
   return [nextLeft, total - nextLeft];
+}
+
+/**
+ * 横向导航模式的预览宽度：既保留可用的导航区，也不允许导航区宽过实际栏位而产生空白。
+ */
+export function clampScrollablePreviewWidth(
+  totalWidth: number,
+  navigationContentWidth: number,
+  requestedWidth: number,
+  previewMin = 420,
+  navigationMin = 280
+): number {
+  const total = Math.max(0, totalWidth);
+  const safeNavigationMin = Math.min(navigationMin, Math.max(0, total - 320));
+  const maxPreview = Math.max(320, total - safeNavigationMin);
+  const baseMin = Math.min(previewMin, maxPreview);
+  const noBlankMin = Math.min(maxPreview, Math.max(0, total - Math.max(0, navigationContentWidth)));
+  const minPreview = Math.max(baseMin, noBlankMin);
+  return Math.min(maxPreview, Math.max(minPreview, requestedWidth));
 }
 
 /** 标题控制范围：从自身开始，到下一个同级或更高层级标题之前结束。 */

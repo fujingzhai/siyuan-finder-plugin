@@ -58,13 +58,18 @@ export async function countRootDocsByNotebook(): Promise<Map<string, number>> {
 /** 当前文档的标题大纲；标题层级在界面中只做一栏树状缩进，不继续拆栏。 */
 export async function listHeadings(rootId: string): Promise<HeadingItem[]> {
   if (!/^[0-9]{14}-[a-z0-9]{7}$/.test(rootId)) return [];
-  const rows = await kernel<Array<{ id: string; content: string; subtype: string }>>("/api/query/sql", {
-    stmt: `SELECT id, content, subtype FROM blocks WHERE root_id = '${rootId}' AND type = 'h' ORDER BY sort ASC`
-  });
-  return (rows || []).map((row) => ({
+  // blocks.sort 只在部分文档中可靠；旧文档可能全部为同一个值，SQL 排序会打乱正文顺序。
+  // getChildBlocks 按文档的真实块序返回，也正好与预览中可聚焦的顶层块一致。
+  const blocks = await kernel<Array<{
+    id: string;
+    type: string;
+    subType?: string;
+    content?: string;
+  }>>("/api/block/getChildBlocks", { id: rootId });
+  return (blocks || []).filter((block) => block.type === "h").map((row) => ({
     id: row.id,
     title: row.content?.trim() || "未命名标题",
-    level: Math.min(6, Math.max(1, Number(row.subtype?.replace(/^h/, "")) || 1))
+    level: Math.min(6, Math.max(1, Number(row.subType?.replace(/^h/, "")) || 1))
   }));
 }
 

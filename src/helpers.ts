@@ -32,6 +32,33 @@ export function moveIdToEnd(ids: string[], id: string): string[] {
   return [...ids.filter((value) => value !== id), id];
 }
 
+/** 设置只允许 0（不限制）或 1–4，兼容旧数据和手工修改后的异常值。 */
+export function normalizeColumnLimit(value: unknown): 0 | 1 | 2 | 3 | 4 {
+  const number = typeof value === "number" ? Math.trunc(value) : Number(value);
+  return number >= 1 && number <= 4 ? number as 1 | 2 | 3 | 4 : 0;
+}
+
+/** 返回栏位滑动窗口的起点；0 表示保留当前完整分栏行为。 */
+export function visibleColumnStart(total: number, limit: number): number {
+  const normalized = normalizeColumnLimit(limit);
+  return normalized === 0 ? 0 : Math.max(0, total - normalized);
+}
+
+/**
+ * 聚焦浏览时，父文档的子级已经替换了当前可见栏，键盘也应在这栏中移动；
+ * 其余模式仍以当前选中文档所在层为准。
+ */
+export function keyboardDocumentLevel(
+  chainLength: number,
+  childListCount: number,
+  limit: number
+): number {
+  if (normalizeColumnLimit(limit) === 1 && chainLength > 0 && childListCount === chainLength) {
+    return chainLength;
+  }
+  return chainLength - 1;
+}
+
 type ArrowShortcutEvent = Pick<
   KeyboardEvent,
   "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"

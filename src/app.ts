@@ -7,7 +7,14 @@ import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_ICONS, SORT_LABELS }
 import { docIconHTML, escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
-import { isEdgeJumpShortcut, moveIdToEnd, selectionRevealSelector, validateDocTitle } from "./helpers";
+import {
+  isEdgeJumpShortcut,
+  keyboardDocumentLevel,
+  moveIdToEnd,
+  selectionRevealSelector,
+  validateDocTitle,
+  visibleColumnStart
+} from "./helpers";
 
 /** 一个文档列（或第二栏分区）的父级上下文 */
 interface ColumnCtx {
@@ -48,6 +55,8 @@ export class FinderApp {
   private childLists: DocItem[][] = [];
 
   private dragging: DragPayload | null = null;
+  /** 栏位被聚焦窗口暂时隐藏后，仍保留各自的纵向滚动位置。 */
+  private columnScrollTops = new Map<string, number>();
   private destroyed = false;
   private loadSeq = 0;
   private selectionSeq = 0;
@@ -136,6 +145,10 @@ export class FinderApp {
     return this.store.data.settings.rootMode === "finder";
   }
 
+  private columnLimit(): number {
+    return this.store.data.settings.columnLimit;
+  }
+
   private async fullRefresh(revealSelection = false): Promise<void> {
     const seq = ++this.loadSeq;
     // 正在读取子文档时若发生全量刷新，让旧请求失效，避免旧结果覆盖新界面。
@@ -200,23 +213,34 @@ export class FinderApp {
 
   private render(revealSelection = false): void {
     if (this.destroyed) return;
-    const scrollTops = new Map<string, number>();
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
-      scrollTops.set(el.dataset.scrollKey!, el.scrollTop);
+      this.columnScrollTops.set(el.dataset.scrollKey!, el.scrollTop);
     });
     this.root.innerHTML = "";
     this.root.appendChild(this.buildToolbar());
 
     const columns = document.createElement("div");
     columns.className = "zj-columns";
+    const limit = this.columnLimit();
     if (this.finderMode()) {
       columns.appendChild(this.buildNotebookColumn());
-      columns.appendChild(this.buildRootDocsColumn());
+      const documentColumns: HTMLElement[] = [this.buildRootDocsColumn()];
+      for (let i = 0; i < this.childLists.length; i++) {
+        documentColumns.push(this.buildChildColumn(i));
+      }
+      const start = visibleColumnStart(documentColumns.length, limit);
+      documentColumns.slice(start).forEach((column) => {
+        if (limit === 1) column.classList.add("zj-focus-col");
+        columns.appendChild(column);
+      });
     } else {
       columns.appendChild(this.buildRootGrid());
-    }
-    for (let i = 0; i < this.childLists.length; i++) {
-      columns.appendChild(this.buildChildColumn(i));
+      const start = visibleColumnStart(this.childLists.length, limit);
+      for (let i = start; i < this.childLists.length; i++) {
+        const column = this.buildChildColumn(i);
+        if (limit === 1) column.classList.add("zj-focus-col");
+        columns.appendChild(column);
+      }
     }
     // 思源的父文档本身也有正文（不同于访达的文件夹），因此选中即预览，不分叶子与否
     const tail = this.chain[this.chain.length - 1];
@@ -231,7 +255,7 @@ export class FinderApp {
     this.root.appendChild(columns);
 
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
-      const st = scrollTops.get(el.dataset.scrollKey!);
+      const st = this.columnScrollTops.get(el.dataset.scrollKey!);
       if (st !== undefined) el.scrollTop = st;
     });
     // 仅首次打开和方向键导航需要主动追随选中项。后台 ws 刷新必须尊重刚恢复的 scrollTop，
@@ -265,16 +289,40 @@ export class FinderApp {
     crumbs.className = "zj-crumbs";
     const nb = this.notebooks.find((n) => n.id === this.activeNotebook);
     const parts: string[] = [];
-    if (nb) parts.push(escapeHTML(nb.name));
+    if (nb) {
+      parts.push(`<button type="button" class="zj-crumb" data-crumb-level="-1" title="返回笔记本根部">${escapeHTML(nb.name)}</button>`);
+    }
     if (parts.length) {
-      this.chain.forEach((d) => parts.push(escapeHTML(d.title)));
+      this.chain.forEach((d, level) => parts.push(
+        `<button type="button" class="zj-crumb${level === this.chain.length - 1 ? " zj-crumb--current" : ""}" data-crumb-level="${level}" title="定位到此层级">${escapeHTML(d.title)}</button>`
+      ));
       crumbs.innerHTML = parts.join(`<span class="zj-crumb-sep">›</span>`);
+      crumbs.querySelectorAll<HTMLElement>("[data-crumb-level]").forEach((crumb) => {
+        crumb.addEventListener("click", () => this.navigateBreadcrumb(Number(crumb.dataset.crumbLevel)));
+      });
     } else {
       crumbs.innerHTML = `<span class="zj-crumb-hint">单击展开与预览，双击打开笔记，点击图标可更换</span>`;
     }
     bar.appendChild(crumbs);
     bar.appendChild(btns);
     return bar;
+  }
+
+  /** 面包屑既是层级提示，也是聚焦/栏位窗口模式下的返回导航。 */
+  private navigateBreadcrumb(level: number): void {
+    if (level < 0) {
+      this.selectionSeq += 1;
+      this.chain = [];
+      this.childLists = [];
+      this.resetPreview();
+      this.render(true);
+      return;
+    }
+    if (level >= this.chain.length || level === this.chain.length - 1) return;
+    this.selectionSeq += 1;
+    this.chain = this.chain.slice(0, level + 1);
+    this.childLists = this.childLists.slice(0, level + 1);
+    this.render(true);
   }
 
   /**
@@ -728,11 +776,16 @@ export class FinderApp {
       return;
     }
 
-    const level = this.chain.length - 1;
+    const level = keyboardDocumentLevel(
+      this.chain.length,
+      this.childLists.length,
+      this.columnLimit()
+    );
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       const list = this.displayedColumn(level);
       if (!list.length) return;
-      const cur = list.findIndex((d) => d.id === this.chain[level].id);
+      const selected = this.chain[level];
+      const cur = selected ? list.findIndex((d) => d.id === selected.id) : -1;
       const idx = edgeJump
         ? (e.key === "ArrowDown" ? list.length - 1 : 0)
         : (cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1));

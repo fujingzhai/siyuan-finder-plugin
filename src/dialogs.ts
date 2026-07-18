@@ -188,6 +188,15 @@ export function openSettingsDialog(
   onSave: (patch: Partial<Settings>) => void
 ): void {
   const showAll = settings.notebooks.length === 0;
+  const columnLimitOptions = [
+    [0, "不限制（默认）"],
+    [1, "1 栏（聚焦浏览）"],
+    [2, "2 栏"],
+    [3, "3 栏"],
+    [4, "4 栏"]
+  ].map(([value, label]) =>
+    `<option value="${value}" ${settings.columnLimit === value ? "selected" : ""}>${label}</option>`
+  ).join("");
   const rows = notebooks.map((nb) => `
     <label class="fn__flex b3-label zj-settings-row">
       <input type="checkbox" class="b3-switch fn__flex-center" data-id="${nb.id}"
@@ -231,6 +240,14 @@ export function openSettingsDialog(
             </span>
           </label>
         </div>
+        <div class="zj-settings-caption">展开栏位</div>
+        <label class="b3-label zj-settings-option zj-settings-select-row">
+          <span>
+            <strong>同时显示的展开栏位</strong>
+            <small>不限制时保持现有逐栏展开；1 栏为原地聚焦，2–4 栏保留最近层级。双栏常驻模式下，一级笔记栏不计入此数量。</small>
+          </span>
+          <select class="b3-select" data-role="column-limit">${columnLimitOptions}</select>
+        </label>
         <div class="zj-settings-caption">显示的笔记本</div>
         <div class="zj-settings-list">${rows}</div>
       </div>
@@ -249,11 +266,15 @@ export function openSettingsDialog(
     ).map((el) => el.dataset.id!);
     const rootMode = dialog.element.querySelector<HTMLInputElement>("input[name=zj-root-mode]:checked")?.value;
     const autoOpen = dialog.element.querySelector<HTMLInputElement>("input[data-role=auto-open]")?.checked ?? true;
+    const columnLimit = Number(
+      dialog.element.querySelector<HTMLSelectElement>("select[data-role=column-limit]")?.value || 0
+    ) as Settings["columnLimit"];
     onSave({
       // 全选视为“显示全部”，这样以后新建的笔记本会自动出现
       notebooks: checked.length === notebooks.length ? [] : checked,
       autoOpen,
-      rootMode: rootMode === "finder" ? "finder" : "persistentRoots"
+      rootMode: rootMode === "finder" ? "finder" : "persistentRoots",
+      columnLimit
     });
     dialog.destroy();
   });

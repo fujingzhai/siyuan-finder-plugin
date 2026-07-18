@@ -105,6 +105,26 @@
   overflow: hidden;
 }
 
+/* 仅笔记本常驻的访达模式：第一栏窄、当前笔记本的一级笔记作为普通第二栏。 */
+.zj-notebook-col {
+  width: 184px;
+}
+
+.zj-root-docs-col {
+  width: 280px;
+}
+
+.zj-notebook-list {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.zj-nbcell--finder {
+  min-height: 32px;
+  align-items: center;
+  border-right: 0;
+}
+
 /* ===== 顶层常驻父子两栏 ===== */
 .zj-root-pair {
   --zj-notebook-width: 184px;
@@ -460,11 +480,20 @@
   overflow-y: auto;
   border-top: 1px solid var(--b3-border-color);
   padding: 6px 0 10px;
+  container-type: inline-size;
+}
+
+.zj-info-layout {
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.zj-info-main,
+.zj-graph-section {
+  min-width: 0;
 }
 
 .zj-info-section {
-  max-width: 520px;
-  margin: 0 auto;
   padding: 8px 20px 2px;
 }
 
@@ -506,6 +535,36 @@
   height: 190px;
   border-radius: var(--b3-border-radius);
   background: var(--b3-theme-surface);
+}
+
+.zj-graph-hint {
+  margin-top: 4px;
+  text-align: right;
+  font-size: 10px;
+  color: var(--b3-theme-on-surface-light);
+  opacity: 0.72;
+}
+
+/* 预览足够宽时，普通信息在左、关系图在右；DOM 中关系图仍保持最后，窄时自然落到最下方。 */
+@container (min-width: 700px) {
+  .zj-info-layout--graph {
+    display: grid;
+    grid-template-columns: minmax(250px, 0.78fr) minmax(380px, 1.22fr);
+    align-items: start;
+    gap: 16px;
+    max-width: 1080px;
+    padding: 0 20px;
+  }
+
+  .zj-info-layout--graph .zj-info-section {
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .zj-info-layout--graph .zj-graph-section {
+    grid-column: 2;
+    grid-row: 1;
+  }
 }
 
 .zj-chips {
@@ -666,6 +725,48 @@
   font-size: 12px;
   color: var(--b3-theme-on-surface-light);
   margin-bottom: 6px;
+}
+
+.zj-settings-caption:not(:first-child) {
+  margin-top: 16px;
+}
+
+.zj-settings-modes {
+  display: grid;
+  gap: 6px;
+}
+
+.zj-settings-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px !important;
+  border: 1px solid var(--b3-border-color) !important;
+  border-radius: var(--b3-border-radius);
+  cursor: pointer;
+}
+
+.zj-settings-mode input {
+  margin-top: 3px;
+}
+
+.zj-settings-mode span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.zj-settings-mode strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--b3-theme-on-background);
+}
+
+.zj-settings-mode small {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--b3-theme-on-surface-light);
 }
 
 .zj-settings-list {

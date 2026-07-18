@@ -11,7 +11,8 @@ const LEGACY_FILES = [
 
 const DEFAULT_DATA: StoreData = {
   settings: {
-    notebooks: []
+    notebooks: [],
+    rootMode: "persistentRoots"
   },
   sortPrefs: {},
   state: {}

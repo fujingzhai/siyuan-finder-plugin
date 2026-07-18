@@ -5,7 +5,7 @@ import type { Store } from "./store";
 import type { DocItem, NotebookInfo, SortBy, SortPref } from "./types";
 import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_LABELS } from "./types";
 import { escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
-import { drawLocalGraph } from "./graph";
+import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
 import { moveIdToEnd, validateDocTitle } from "./helpers";
 
@@ -85,6 +85,7 @@ export class FinderApp {
     this.previewSeq += 1;
     window.clearTimeout(this.clickTimer);
     window.clearTimeout(this.previewTimer);
+    this.destroyGraph();
     this.destroyProtyle();
     this.root.innerHTML = "";
   }
@@ -110,12 +111,21 @@ export class FinderApp {
     this.protyle = null;
   }
 
+  private destroyGraph(): void {
+    const canvas = this.previewInfoEl?.querySelector<HTMLCanvasElement>(".zj-graph");
+    if (canvas) destroyLocalGraph(canvas);
+  }
+
   // ---------- 数据加载 ----------
 
   private shownNotebooks(): NotebookInfo[] {
     const picked = this.store.data.settings.notebooks;
     if (!picked.length) return this.notebooks;
     return this.notebooks.filter((nb) => picked.includes(nb.id));
+  }
+
+  private finderMode(): boolean {
+    return this.store.data.settings.rootMode === "finder";
   }
 
   private async fullRefresh(): Promise<void> {
@@ -127,17 +137,20 @@ export class FinderApp {
       if (seq !== this.loadSeq || this.destroyed) return;
       const shown = this.shownNotebooks();
 
-      // 常驻加载全部显示笔记本的第一层文档
-      const lists = await Promise.all(shown.map((nb) => api.listDocs(nb.id, "/")));
-      if (seq !== this.loadSeq || this.destroyed) return;
-      this.rootLists = new Map(shown.map((nb, i) => [nb.id, lists[i]]));
-
       if (!shown.some((nb) => nb.id === this.activeNotebook)) {
         const remembered = this.store.data.state.lastNotebook;
         this.activeNotebook = shown.some((nb) => nb.id === remembered)
           ? remembered!
           : (shown[0]?.id ?? null);
       }
+
+      // 常驻一级笔记模式需要全部根列表；访达模式只读当前笔记本，避免十几个笔记本时无谓加载。
+      const loadTargets = this.finderMode()
+        ? shown.filter((nb) => nb.id === this.activeNotebook)
+        : shown;
+      const lists = await Promise.all(loadTargets.map((nb) => api.listDocs(nb.id, "/")));
+      if (seq !== this.loadSeq || this.destroyed) return;
+      this.rootLists = new Map(loadTargets.map((nb, i) => [nb.id, lists[i]]));
 
       // 选中链必须属于当前笔记本；切换笔记本后从第二栏重新开始。
       const previousChain = this.chain[0]?.box === this.activeNotebook ? this.chain : [];
@@ -186,7 +199,12 @@ export class FinderApp {
 
     const columns = document.createElement("div");
     columns.className = "zj-columns";
-    columns.appendChild(this.buildRootGrid());
+    if (this.finderMode()) {
+      columns.appendChild(this.buildNotebookColumn());
+      columns.appendChild(this.buildRootDocsColumn());
+    } else {
+      columns.appendChild(this.buildRootGrid());
+    }
     for (let i = 0; i < this.childLists.length; i++) {
       columns.appendChild(this.buildChildColumn(i));
     }
@@ -254,6 +272,49 @@ export class FinderApp {
    * 顶层常驻的父子两栏：左为笔记本，右为其一级笔记，纵向对齐；
    * 组与组之间用贯通两栏的留白间隔。底部是两栏各自的排序/新建工具条。
    */
+  private buildNotebookColumn(): HTMLElement {
+    const col = document.createElement("div");
+    col.className = "zj-col zj-notebook-col";
+    const list = document.createElement("div");
+    list.className = "zj-list zj-notebook-list";
+    list.dataset.scrollKey = "__notebook_list__";
+    const shown = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY));
+    if (!shown.length) {
+      list.innerHTML = `<div class="zj-empty">没有可显示的笔记本，请在设置中勾选</div>`;
+    }
+    for (const nb of shown) {
+      const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
+      const count = nb.id === this.activeNotebook ? (this.rootLists.get(nb.id)?.length ?? null) : null;
+      const cell = this.buildNotebookCell(ctx, nb, count);
+      cell.classList.add("zj-nbcell--finder");
+      list.appendChild(cell);
+    }
+    col.appendChild(list);
+    col.appendChild(this.buildNotebookFooter());
+    return col;
+  }
+
+  /** 访达模式的第二栏：只显示当前笔记本的一级笔记，后续层级逐栏展开。 */
+  private buildRootDocsColumn(): HTMLElement {
+    const col = document.createElement("div");
+    col.className = "zj-col zj-root-docs-col";
+    const nb = this.shownNotebooks().find((item) => item.id === this.activeNotebook);
+    if (!nb) {
+      const empty = document.createElement("div");
+      empty.className = "zj-list";
+      empty.innerHTML = `<div class="zj-empty">（未选择笔记本）</div>`;
+      col.appendChild(empty);
+      col.appendChild(this.buildRootDocsFooter());
+      return col;
+    }
+    const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
+    const list = this.buildList(ctx, this.rootLists.get(nb.id) || [], 0, this.prefFor(ctx));
+    list.dataset.scrollKey = `__root_docs_${nb.id}__`;
+    col.appendChild(list);
+    col.appendChild(this.buildRootDocsFooter());
+    return col;
+  }
+
   private buildRootGrid(): HTMLElement {
     const pair = document.createElement("div");
     pair.className = "zj-root-pair";
@@ -317,7 +378,7 @@ export class FinderApp {
     return pair;
   }
 
-  private buildNotebookCell(ctx: ColumnCtx, nb: NotebookInfo, count: number): HTMLElement {
+  private buildNotebookCell(ctx: ColumnCtx, nb: NotebookInfo, count: number | null): HTMLElement {
     const el = document.createElement("div");
     el.className = "zj-nbcell";
     el.dataset.nbId = nb.id;
@@ -326,7 +387,7 @@ export class FinderApp {
       <span class="zj-nbrow">
         ${notebookIconHTML(nb)}
         <span class="zj-item-title" title="${escapeHTML(nb.name)}">${escapeHTML(nb.name)}</span>
-        <span class="zj-item-count">${count}</span>
+        ${count === null ? "" : `<span class="zj-item-count">${count}</span>`}
       </span>`;
     el.addEventListener("click", () => this.locateNotebook(nb.id));
     el.addEventListener("contextmenu", (e) => {
@@ -516,10 +577,10 @@ export class FinderApp {
     return footer;
   }
 
-  private buildList(ctx: ColumnCtx, items: DocItem[], level: number): HTMLElement {
+  private buildList(ctx: ColumnCtx, items: DocItem[], level: number, pref = this.store.sortPref(ctx.key)): HTMLElement {
     const list = document.createElement("div");
     list.className = "zj-list";
-    const sorted = sortItems(items, this.store.sortPref(ctx.key));
+    const sorted = sortItems(items, pref);
     if (!sorted.length) {
       const empty = document.createElement("div");
       empty.className = "zj-empty";
@@ -600,6 +661,12 @@ export class FinderApp {
   /** 某一层当前显示顺序的完整条目列表；第 0 层为第二栏全部分组按显示顺序拼接。 */
   private displayedColumn(level: number): DocItem[] {
     if (level === 0) {
+      if (this.finderMode()) {
+        const nb = this.shownNotebooks().find((item) => item.id === this.activeNotebook);
+        if (!nb) return [];
+        const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
+        return sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
+      }
       const result: DocItem[] = [];
       const sorted = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY));
       for (const nb of sorted) {
@@ -694,14 +761,18 @@ export class FinderApp {
 
   // ---------- 交互 ----------
 
-  /** 点击笔记本只定位父级并收起更深层列；第二栏的全部一级笔记始终不变。 */
+  /** 点击笔记本定位父级并收起更深层列；访达模式同时换载第二栏。 */
   private locateNotebook(id: string): void {
     this.selectionSeq += 1;
     this.activeNotebook = id;
     this.chain = [];
     this.childLists = [];
     this.store.setLastNotebook(id);
-    this.render();
+    if (this.finderMode()) {
+      void this.fullRefresh();
+    } else {
+      this.render();
+    }
   }
 
   private async selectItem(level: number, item: DocItem): Promise<void> {
@@ -1009,6 +1080,7 @@ export class FinderApp {
     this.previewDocId = null;
     this.previewDocMtime = 0;
     if (this.previewPanel) {
+      this.destroyGraph();
       this.previewHead!.innerHTML = "";
       this.previewDocHost!.innerHTML = "";
       this.previewInfoEl!.innerHTML = "";
@@ -1119,6 +1191,7 @@ export class FinderApp {
       ]);
       if (seq !== this.previewSeq || this.destroyed || !this.previewInfoEl) return;
       const hasGraph = graph.nodes.length > 1;
+      this.destroyGraph();
       this.previewInfoEl.innerHTML = this.renderInfoHTML(doc, info, backs, hasGraph);
       this.previewInfoEl.querySelectorAll<HTMLElement>("[data-open-id]").forEach((el) => {
         el.addEventListener("click", () => api.openDoc(this.app, el.dataset.openId!));
@@ -1126,11 +1199,12 @@ export class FinderApp {
       if (hasGraph) {
         const canvas = this.previewInfoEl.querySelector<HTMLCanvasElement>(".zj-graph");
         if (canvas) {
-          drawLocalGraph(canvas, graph.nodes, graph.links, doc.id, (id) => api.openDoc(this.app, id));
+          drawLocalGraph(canvas, graph.nodes, graph.links, doc.id, (id) => api.openDoc(this.app, id), 210);
         }
       }
     } catch (err) {
       if (seq !== this.previewSeq || this.destroyed || !this.previewInfoEl) return;
+      this.destroyGraph();
       this.previewInfoEl.innerHTML = `<div class="zj-preview-loading">信息读取失败：${escapeHTML((err as Error).message)}</div>`;
     }
   }
@@ -1139,7 +1213,8 @@ export class FinderApp {
     const metaRows = [
       ["创建", fmtTime(doc.ctime)],
       ["更新", fmtTime(doc.mtime)],
-      ["子文档", doc.subFileCount ? String(doc.subFileCount) : "无"]
+      ["子文档", doc.subFileCount ? String(doc.subFileCount) : "无"],
+      ...(backs.mentionsCount > 0 ? [["提及", String(backs.mentionsCount)]] : [])
     ].map(([k, v]) => `<div class="zj-meta-row"><span class="zj-meta-key">${k}</span><span class="zj-meta-val">${escapeHTML(v)}</span></div>`).join("");
 
     const ial = info.ial || {};
@@ -1157,31 +1232,29 @@ export class FinderApp {
             <span class="zj-backlink-title">${escapeHTML(b.name)}</span>
           </div>`).join("")
       : `<div class="zj-preview-loading">暂无反向链接</div>`;
-    // 提及 = 正文出现了本篇标题/别名等字样、但未做成引用链接的地方，与反链分列
-    const mentionsSection = backs.mentionsCount > 0
-      ? `<div class="zj-info-section">
-          <div class="zj-info-caption">提及 · ${backs.mentionsCount}</div>
-        </div>`
-      : "";
-
     const graphSection = hasGraph
-      ? `<div class="zj-info-section">
+      ? `<div class="zj-info-section zj-graph-section">
           <div class="zj-info-caption">关系图</div>
           <canvas class="zj-graph"></canvas>
+          <div class="zj-graph-hint">滚轮缩放 · 拖动空白平移 · 拖动节点调整</div>
         </div>`
       : "";
 
     return `
-      <div class="zj-info-section">
-        ${metaRows}
-        ${chipsHTML}
+      <div class="zj-info-layout${hasGraph ? " zj-info-layout--graph" : ""}">
+        <div class="zj-info-main">
+          <div class="zj-info-section">
+            ${metaRows}
+            ${chipsHTML}
+          </div>
+          <div class="zj-info-section">
+            <div class="zj-info-caption">反向链接</div>
+            ${backRows}
+          </div>
+        </div>
+        ${graphSection}
       </div>
-      ${graphSection}
-      <div class="zj-info-section">
-        <div class="zj-info-caption">反向链接</div>
-        ${backRows}
-      </div>
-      ${mentionsSection}`;
+    `;
   }
 
   // ---------- 拖拽 ----------

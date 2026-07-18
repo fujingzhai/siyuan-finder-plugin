@@ -455,24 +455,19 @@
   transition: opacity 0.12s ease;
 }
 
-/* 思源 Protyle 只读预览：内容居中限宽，宽面板下不拉成长行 */
+/* 思源 Protyle 只读预览：正文宽度始终跟随预览面板，不沿用思源默认固定阅读宽度。 */
 .zj-preview-buf .protyle {
   min-height: 0;
   flex: 1;
 }
 
 .zj-preview-doc .protyle-wysiwyg {
-  padding: 12px 20px 32px !important;
+  width: 100% !important;
+  max-width: none !important;
+  padding: 12px clamp(20px, 5%, 64px) 32px !important;
   font-size: 13px;
-  max-width: 62em;
   margin: 0 auto;
   box-sizing: border-box;
-}
-
-/* 一级、二级文档只放宽预览内部的正文；更深层级继续使用上面的自适应限宽。 */
-.zj-preview--shallow .zj-preview-doc .protyle-wysiwyg {
-  width: 70%;
-  max-width: none;
 }
 
 .zj-preview-loading {

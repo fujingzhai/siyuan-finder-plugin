@@ -216,8 +216,6 @@ export class FinderApp {
     if (tail) {
       // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
       const preview = this.ensurePreviewPanel();
-      // “浅层约 70%”只描述预览内部的正文排版，绝不改变预览列本身的宽度。
-      preview.classList.toggle("zj-preview--shallow", this.chain.length <= 2);
       columns.appendChild(preview);
       this.updatePreview(tail);
     } else {

@@ -95,6 +95,19 @@ export async function closeNotebook(notebook: string): Promise<void> {
   await kernel("/api/notebook/closeNotebook", { notebook });
 }
 
+// ---------- 图标 ----------
+
+/** 设置文档图标（emoji 码位串或图片路径，空串清除）。 */
+export async function setDocIcon(id: string, icon: string): Promise<void> {
+  await kernel("/api/attr/setBlockAttrs", { id, attrs: { icon } });
+}
+
+/** 设置笔记本图标：先取现有配置，只改 icon 字段。 */
+export async function setNotebookIcon(notebook: string, icon: string): Promise<void> {
+  const data = await kernel<{ conf: Record<string, unknown> }>("/api/notebook/getNotebookConf", { notebook });
+  await kernel("/api/notebook/setNotebookConf", { notebook, conf: { ...data.conf, icon } });
+}
+
 // ---------- 预览面板 ----------
 
 export interface DocInfo {

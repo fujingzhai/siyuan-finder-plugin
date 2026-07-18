@@ -1,15 +1,17 @@
 import type { Plugin } from "siyuan";
 import type { SortBy, SortPref, Settings, StoreData } from "./types";
 
-const DATA_FILE = "handscroll.json";
+const DATA_FILE = "finder.json";
 
-/** 前身“分栏导航”插件的数据文件，首次启用时继承其偏好 */
-const LEGACY_FILE = "data/storage/petal/siyuan-columns-nav/columns-nav.json";
+/** 前身插件（展卷、分栏导航）的数据文件，首次启用时按序继承偏好 */
+const LEGACY_FILES = [
+  "data/storage/petal/siyuan-handscroll/handscroll.json",
+  "data/storage/petal/siyuan-columns-nav/columns-nav.json"
+];
 
 const DEFAULT_DATA: StoreData = {
   settings: {
-    notebooks: [],
-    clickOpensDoc: true
+    notebooks: []
   },
   sortPrefs: {},
   state: {}
@@ -28,7 +30,7 @@ export class Store {
       this.apply(raw);
       return;
     }
-    await this.migrateFromColumnsNav();
+    await this.migrateFromLegacy();
   }
 
   private apply(raw: Partial<StoreData>): void {
@@ -39,22 +41,25 @@ export class Store {
     };
   }
 
-  /** 一次性继承旧“分栏导航”插件的排序偏好与设置（读不到就静默跳过）。 */
-  private async migrateFromColumnsNav(): Promise<void> {
-    try {
-      const res = await fetch("/api/file/getFile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: LEGACY_FILE })
-      });
-      if (!res.ok) return;
-      const legacy = (await res.json()) as Partial<StoreData> & { code?: number };
-      // getFile 失败时返回 {code, msg}，成功时直接返回文件内容
-      if (!legacy || typeof legacy !== "object" || !legacy.settings) return;
-      this.apply(legacy);
-      this.save();
-    } catch {
-      // 旧插件不存在或数据不可读，全新开始即可
+  /** 一次性继承前身插件的排序偏好与设置（读不到就静默跳过）。 */
+  private async migrateFromLegacy(): Promise<void> {
+    for (const path of LEGACY_FILES) {
+      try {
+        const res = await fetch("/api/file/getFile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path })
+        });
+        if (!res.ok) continue;
+        const legacy = (await res.json()) as Partial<StoreData> & { code?: number };
+        // getFile 失败时返回 {code, msg}，成功时直接返回文件内容
+        if (!legacy || typeof legacy !== "object" || !legacy.settings) continue;
+        this.apply(legacy);
+        this.save();
+        return;
+      } catch {
+        // 该前身不存在或数据不可读，试下一个
+      }
     }
   }
 

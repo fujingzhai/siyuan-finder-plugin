@@ -83,6 +83,23 @@ declare module "siyuan" {
     destroy(): void;
   }
 
+  export interface IPosition {
+    x: number;
+    y: number;
+    w?: number;
+    h?: number;
+    isLeft?: boolean;
+  }
+
+  /** 思源原生 emoji/图标选择面板 */
+  export function openEmoji(options: {
+    position: IPosition;
+    selectedCB?: (emoji: string) => void;
+    dynamicIconURL?: string;
+    hideDynamicIcon?: boolean;
+    hideCustomIcon?: boolean;
+  }): void;
+
   export function confirm(title: string, text: string, confirmCallback: () => void): void;
   export function showMessage(
     text: string,

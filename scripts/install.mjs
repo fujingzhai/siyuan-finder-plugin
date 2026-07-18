@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
-const PLUGIN = "siyuan-handscroll";
+const PLUGIN = "siyuan-finder-plugin";
 const root = resolve(import.meta.dirname, "..");
 const dataCandidates = [resolve(homedir(), "siyuan/data"), resolve(homedir(), "SiYuan/data")];
 const dataDir = process.env.SIYUAN_DATA_DIR || dataCandidates.find(existsSync) || dataCandidates[0];

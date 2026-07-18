@@ -41,8 +41,6 @@ export interface SortPref {
 export interface Settings {
   /** 面板显示哪些笔记本；空数组 = 显示全部打开的笔记本 */
   notebooks: string[];
-  /** 单击文档时是否同时在编辑器中打开（关闭后双击打开） */
-  clickOpensDoc: boolean;
 }
 
 export interface StoreData {

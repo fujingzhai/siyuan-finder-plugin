@@ -181,7 +181,7 @@ export function pickMoveTarget(excludeId: string): Promise<MoveTarget | null> {
   });
 }
 
-/** 设置对话框：显示哪些笔记本、单击行为。保存后回调。 */
+/** 设置对话框：显示哪些笔记本。保存后回调。 */
 export function openSettingsDialog(
   notebooks: NotebookInfo[],
   settings: Settings,
@@ -199,19 +199,12 @@ export function openSettingsDialog(
     </label>`).join("");
 
   const dialog = new Dialog({
-    title: "展卷设置",
+    title: "访达设置",
     width: "420px",
     content: `
       <div class="b3-dialog__content">
         <div class="zj-settings-caption">显示的笔记本</div>
         <div class="zj-settings-list">${rows}</div>
-        <div class="fn__hr--b"></div>
-        <label class="fn__flex b3-label zj-settings-row">
-          <input type="checkbox" class="b3-switch fn__flex-center" data-role="clickOpens"
-            ${settings.clickOpensDoc ? "checked" : ""}>
-          <span class="fn__space"></span>
-          <span>单击文档时在编辑器中打开<div class="b3-label__text">关闭后单击仅展开子级与预览，双击才打开文档</div></span>
-        </label>
       </div>
       <div class="b3-dialog__action">
         <button class="b3-button b3-button--cancel">取消</button>
@@ -226,11 +219,9 @@ export function openSettingsDialog(
     const checked = Array.from(
       dialog.element.querySelectorAll<HTMLInputElement>("input[data-id]:checked")
     ).map((el) => el.dataset.id!);
-    const clickOpensDoc = (dialog.element.querySelector("input[data-role=clickOpens]") as HTMLInputElement).checked;
     onSave({
       // 全选视为“显示全部”，这样以后新建的笔记本会自动出现
-      notebooks: checked.length === notebooks.length ? [] : checked,
-      clickOpensDoc
+      notebooks: checked.length === notebooks.length ? [] : checked
     });
     dialog.destroy();
   });

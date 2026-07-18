@@ -1,4 +1,4 @@
-import { App, Menu, Protyle, confirm } from "siyuan";
+import { App, Menu, Protyle, confirm, openEmoji } from "siyuan";
 import { showMessage } from "siyuan";
 import * as api from "./api";
 import type { Store } from "./store";
@@ -29,7 +29,7 @@ const SORT_ORDER: SortBy[] = [
 
 const ROOT_GRID_SCROLL_KEY = "__root_grid__";
 
-export class HandscrollApp {
+export class FinderApp {
   private app: App;
   private store: Store;
   private root: HTMLElement;
@@ -49,6 +49,8 @@ export class HandscrollApp {
   private loadSeq = 0;
   private selectionSeq = 0;
   private refreshing = false;
+  /** 单击展开的延迟计时器：等一拍以便识别双击打开 */
+  private clickTimer = 0;
 
   private previewSeq = 0;
   private previewTimer = 0;
@@ -77,6 +79,7 @@ export class HandscrollApp {
     this.destroyed = true;
     this.selectionSeq += 1;
     this.previewSeq += 1;
+    window.clearTimeout(this.clickTimer);
     window.clearTimeout(this.previewTimer);
     this.destroyProtyle();
     this.root.innerHTML = "";
@@ -183,10 +186,12 @@ export class HandscrollApp {
     for (let i = 0; i < this.childLists.length; i++) {
       columns.appendChild(this.buildChildColumn(i));
     }
-    if (this.chain.length) {
+    // 与访达一致：只有无子文档的文档（叶子）才显示预览列，有子文档时由子栏承接
+    const tail = this.chain[this.chain.length - 1];
+    if (tail && tail.subFileCount === 0) {
       // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
       columns.appendChild(this.ensurePreviewPanel());
-      this.updatePreview(this.chain[this.chain.length - 1]);
+      this.updatePreview(tail);
     } else {
       this.resetPreview();
     }
@@ -197,7 +202,7 @@ export class HandscrollApp {
       if (st !== undefined) el.scrollTop = st;
     });
     columns.scrollLeft = scrollLeft;
-    if (this.chain.length && columns.scrollWidth > columns.clientWidth + scrollLeft) {
+    if ((this.chain.length || this.childLists.length) && columns.scrollWidth > columns.clientWidth + scrollLeft) {
       columns.scrollLeft = columns.scrollWidth;
     }
   }
@@ -215,7 +220,7 @@ export class HandscrollApp {
       this.chain.forEach((d) => parts.push(escapeHTML(d.title)));
       crumbs.innerHTML = parts.join(`<span class="zj-crumb-sep">›</span>`);
     } else {
-      crumbs.innerHTML = `<span class="zj-crumb-hint">点击文档打开，点击 › 仅展开子级</span>`;
+      crumbs.innerHTML = `<span class="zj-crumb-hint">单击展开与预览，双击打开笔记，点击图标可更换</span>`;
     }
     bar.appendChild(crumbs);
 
@@ -328,7 +333,16 @@ export class HandscrollApp {
     el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.openNotebookMenu(ctx, nb, e);
+      this.openNotebookMenu(ctx, nb, e, el);
+    });
+    // 点击图标唤起思源原生的图标选择面板
+    el.querySelector(".zj-icon")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openIconPicker(e.currentTarget as HTMLElement, (emoji) => {
+        void api.setNotebookIcon(nb.id, emoji)
+          .then(() => this.fullRefresh())
+          .catch((err) => showMessage(`设置图标失败：${(err as Error).message}`, 6000, "error"));
+      });
     });
 
     // 笔记本可拖拽排序（自定义顺序）
@@ -442,15 +456,23 @@ export class HandscrollApp {
     return this.store.sortPref(ctx.key);
   }
 
-  /** 切换第二栏整栏排序；切自定义时为每个还没有手动顺序的组以当前显示顺序打底。 */
+  /**
+   * 把第二栏各组“眼前所见”的顺序固化为手动顺序。
+   * 从其他排序切入自定义时调用，保证除了用户拖动的那一组，其余组纹丝不动。
+   */
+  private seedRootManualOrders(exceptKey?: string): void {
+    for (const nb of this.shownNotebooks()) {
+      if (nb.id === exceptKey) continue;
+      const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
+      const displayed = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx)).map((d) => d.id);
+      this.store.setManualOrder(nb.id, displayed);
+    }
+  }
+
+  /** 切换第二栏整栏排序；切自定义时以当前显示顺序为基准固化所有组。 */
   private applyRootDocsSort(by: SortBy): void {
-    if (by === "custom") {
-      for (const nb of this.shownNotebooks()) {
-        if ((this.store.sortPref(nb.id).manual || []).length) continue;
-        const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
-        const displayed = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx)).map((d) => d.id);
-        this.store.setManualOrder(nb.id, displayed);
-      }
+    if (by === "custom" && this.store.sortPref(ROOT_DOCS_KEY).by !== "custom") {
+      this.seedRootManualOrders();
     }
     this.store.setSortBy(ROOT_DOCS_KEY, by);
     this.render();
@@ -524,17 +546,33 @@ export class HandscrollApp {
         ? `<span class="zj-item-sub"><span class="zj-item-count">${item.subFileCount}</span><svg class="zj-chevron"><use xlink:href="#iconRight"></use></svg></span>`
         : ""}`;
 
-    el.addEventListener("click", (e) => {
-      const expandOnly = !!(e.target as HTMLElement).closest(".zj-item-sub");
-      void this.selectItem(level, item, expandOnly);
+    // 单击展开与预览；稍等一拍以识别双击（双击=在编辑器中打开）。
+    // 先给即时的选中反馈，避免延迟期显得没反应。
+    el.addEventListener("click", () => {
+      window.clearTimeout(this.clickTimer);
+      this.markSelection(el);
+      this.clickTimer = window.setTimeout(() => {
+        void this.selectItem(level, item);
+      }, 230);
     });
     el.addEventListener("dblclick", () => {
-      if (!this.store.data.settings.clickOpensDoc) api.openDoc(this.app, item.id);
+      window.clearTimeout(this.clickTimer);
+      api.openDoc(this.app, item.id);
+      void this.selectItem(level, item);
     });
     el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.openItemMenu(ctx, item, e);
+      this.openItemMenu(ctx, item, e, el);
+    });
+    // 点击图标唤起思源原生的图标选择面板
+    el.querySelector(".zj-icon")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.openIconPicker(e.currentTarget as HTMLElement, (emoji) => {
+        void api.setDocIcon(item.id, emoji)
+          .then(() => this.fullRefresh())
+          .catch((err) => showMessage(`设置图标失败：${(err as Error).message}`, 6000, "error"));
+      });
     });
 
     el.addEventListener("dragstart", (e) => {
@@ -550,6 +588,23 @@ export class HandscrollApp {
     });
     this.bindDropTarget(el, ctx, item);
     return el;
+  }
+
+  /** 点击的即时选中反馈：仅同栏内换高亮，等待真正的展开渲染。 */
+  private markSelection(el: HTMLElement): void {
+    el.parentElement?.querySelectorAll(".zj-item--active, .zj-item--selected").forEach((n) => {
+      n.classList.remove("zj-item--active", "zj-item--selected");
+    });
+    el.classList.add("zj-item--active");
+  }
+
+  /** 思源原生 emoji/图标面板；确认选择后回调（空串 = 移除图标）。 */
+  private openIconPicker(anchor: HTMLElement, apply: (emoji: string) => void): void {
+    const rect = anchor.getBoundingClientRect();
+    openEmoji({
+      position: { x: rect.left, y: rect.bottom + 4 },
+      selectedCB: (emoji) => apply(emoji)
+    });
   }
 
   private clearDropMarks(): void {
@@ -570,17 +625,14 @@ export class HandscrollApp {
     this.render();
   }
 
-  private async selectItem(level: number, item: DocItem, expandOnly: boolean): Promise<void> {
+  private async selectItem(level: number, item: DocItem): Promise<void> {
     const seq = ++this.selectionSeq;
     this.chain = [...this.chain.slice(0, level), item];
     this.childLists = this.childLists.slice(0, level);
     this.activeNotebook = item.box;
     this.store.setLastNotebook(item.box);
-    // 先反馈选中状态并打开文档，不让子文档接口的耗时拖慢点击响应。
+    // 先反馈选中状态，不让子文档接口的耗时拖慢点击响应。
     this.render();
-    if (!expandOnly && this.store.data.settings.clickOpensDoc) {
-      api.openDoc(this.app, item.id);
-    }
     if (item.subFileCount > 0) {
       try {
         const children = await api.listDocs(item.box, item.path);
@@ -626,7 +678,7 @@ export class HandscrollApp {
     return level >= 0 ? this.childLists[level] || [] : [];
   }
 
-  private openItemMenu(ctx: ColumnCtx, item: DocItem, e: MouseEvent): void {
+  private openItemMenu(ctx: ColumnCtx, item: DocItem, e: MouseEvent, itemEl: HTMLElement): void {
     const menu = new Menu();
     menu.addItem({
       icon: "iconFile",
@@ -648,7 +700,7 @@ export class HandscrollApp {
     menu.addItem({
       icon: "iconEdit",
       label: "重命名",
-      click: () => void this.renameDoc(ctx, item)
+      click: () => this.startRenameDoc(item, itemEl)
     });
     menu.addItem({
       icon: "iconMove",
@@ -674,7 +726,7 @@ export class HandscrollApp {
     menu.open({ x: e.clientX, y: e.clientY });
   }
 
-  private openNotebookMenu(ctx: ColumnCtx, nb: NotebookInfo, e: MouseEvent): void {
+  private openNotebookMenu(ctx: ColumnCtx, nb: NotebookInfo, e: MouseEvent, cellEl: HTMLElement): void {
     const menu = new Menu();
     menu.addItem({
       icon: "iconAdd",
@@ -691,8 +743,9 @@ export class HandscrollApp {
       icon: "iconEdit",
       label: "重命名",
       click: () => {
-        void textPrompt("重命名笔记本", nb.name).then(async (name) => {
-          if (!name || name === nb.name) return;
+        const titleEl = cellEl.querySelector<HTMLElement>(".zj-item-title");
+        if (!titleEl) return;
+        this.inlineRename(titleEl, nb.name, async (name) => {
           try {
             await api.renameNotebook(nb.id, name);
             await this.fullRefresh();
@@ -765,20 +818,75 @@ export class HandscrollApp {
     }
   }
 
-  private async renameDoc(ctx: ColumnCtx, item: DocItem): Promise<void> {
-    const title = await textPrompt("重命名", item.title);
-    if (!title || title === item.title) return;
-    const titleError = validateDocTitle(title);
-    if (titleError) {
-      showMessage(titleError, 5000, "error");
-      return;
-    }
-    try {
-      await api.renameDocByID(item.id, title);
-      await this.fullRefresh();
-    } catch (err) {
-      showMessage(`重命名失败：${(err as Error).message}`, 6000, "error");
-    }
+  /** 就地重命名文档：直接在条目标题上编辑，不弹窗。 */
+  private startRenameDoc(item: DocItem, itemEl: HTMLElement): void {
+    const titleEl = itemEl.querySelector<HTMLElement>(".zj-item-title");
+    if (!titleEl) return;
+    this.inlineRename(titleEl, item.title, async (name) => {
+      const titleError = validateDocTitle(name);
+      if (titleError) {
+        showMessage(titleError, 5000, "error");
+        return;
+      }
+      try {
+        await api.renameDocByID(item.id, name);
+        await this.fullRefresh();
+      } catch (err) {
+        showMessage(`重命名失败：${(err as Error).message}`, 6000, "error");
+      }
+    });
+  }
+
+  /**
+   * 通用就地改名：标题变为可编辑，Enter 确认、Esc 取消、失焦确认。
+   * 编辑期间挂起拖拽与单击展开，避免误触。
+   */
+  private inlineRename(titleEl: HTMLElement, oldName: string, apply: (name: string) => Promise<void>): void {
+    const row = titleEl.closest<HTMLElement>(".zj-item, .zj-nbcell");
+    const wasDraggable = row?.draggable ?? false;
+    if (row) row.draggable = false;
+
+    let done = false;
+    const finish = (commit: boolean) => {
+      if (done) return;
+      done = true;
+      titleEl.contentEditable = "false";
+      titleEl.classList.remove("zj-renaming");
+      if (row) row.draggable = wasDraggable;
+      const name = (titleEl.textContent || "").trim();
+      if (!commit || !name || name === oldName) {
+        titleEl.textContent = oldName;
+        return;
+      }
+      void apply(name);
+    };
+
+    // 等右键菜单完全关闭再进入编辑态，避免菜单收尾的点击立即触发失焦
+    window.setTimeout(() => {
+      titleEl.contentEditable = "true";
+      titleEl.classList.add("zj-renaming");
+      titleEl.textContent = oldName;
+      titleEl.focus();
+      const range = document.createRange();
+      range.selectNodeContents(titleEl);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+
+      titleEl.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      });
+      titleEl.addEventListener("blur", () => finish(true), { once: true });
+      titleEl.addEventListener("click", (e) => e.stopPropagation());
+      titleEl.addEventListener("dblclick", (e) => e.stopPropagation());
+    }, 40);
   }
 
   private async moveViaDialog(item: DocItem): Promise<void> {
@@ -970,7 +1078,7 @@ export class HandscrollApp {
         ${chipsHTML}
       </div>
       <div class="zj-info-section">
-        <div class="zj-info-caption">反向链接（引用本篇的文档）${backs.docs.length ? ` · ${backs.docs.length} 篇 / 共 ${backs.linkRefsCount} 处` : ""}</div>
+        <div class="zj-info-caption">反向链接</div>
         ${backRows}
         ${mentions}
       </div>`;
@@ -1096,12 +1204,18 @@ export class HandscrollApp {
     });
   }
 
-  /** 写入手动顺序；根组落位时同步把整栏排序切到自定义，保证拖完立即可见。 */
+  /**
+   * 写入手动顺序；根组落位若需要把整栏切到自定义，
+   * 先把其余各组当前显示的顺序固化下来——用户只改了一组，其余组不许动。
+   */
   private commitManualOrder(ctx: ColumnCtx, order: string[]): void {
-    this.store.setManualOrder(ctx.key, order);
     if (!ctx.parentDoc && this.store.sortPref(ROOT_DOCS_KEY).by !== "custom") {
+      this.seedRootManualOrders(ctx.key);
+      this.store.setManualOrder(ctx.key, order);
       this.store.setSortBy(ROOT_DOCS_KEY, "custom");
+      return;
     }
+    this.store.setManualOrder(ctx.key, order);
   }
 
   /** 移入某父级（列表空白/条目中部/笔记本），跨父级时需确认。 */

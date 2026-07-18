@@ -259,12 +259,21 @@
   opacity: 0.4;
 }
 
+/* 图标可点击更换：悬停给出轻微提示 */
 .zj-icon {
   flex-shrink: 0;
   width: 16px;
   text-align: center;
   font-size: 13px;
   line-height: 1;
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 1px 0;
+}
+
+.zj-item .zj-icon:hover,
+.zj-nbcell .zj-icon:hover {
+  background: var(--b3-theme-surface-lighter);
 }
 
 .zj-icon--img {
@@ -281,20 +290,24 @@
   white-space: nowrap;
 }
 
-/* 子文档计数 + 展开箭头：悬停只变色，不改尺寸 */
+/* 就地重命名中的标题 */
+.zj-item-title.zj-renaming {
+  outline: 1px solid var(--b3-theme-primary);
+  outline-offset: 1px;
+  border-radius: 3px;
+  background: var(--b3-theme-background);
+  text-overflow: clip;
+  cursor: text;
+}
+
+/* 子文档计数 + 展开箭头：纯指示，不再单独响应点击 */
 .zj-item-sub {
   display: flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
   padding: 2px;
-  border-radius: var(--b3-border-radius);
   color: var(--b3-theme-on-surface-light);
-}
-
-.zj-item-sub:hover {
-  background: var(--b3-theme-surface-lighter);
-  color: var(--b3-theme-on-surface);
 }
 
 .zj-item-count {

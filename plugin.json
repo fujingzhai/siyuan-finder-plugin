@@ -1,8 +1,8 @@
 {
-  "name": "siyuan-handscroll",
+  "name": "siyuan-finder-plugin",
   "author": "游夏",
-  "url": "https://github.com/fujingzhai/siyuan-handscroll",
-  "version": "0.1.1",
+  "url": "https://github.com/fujingzhai/siyuan-finder-plugin",
+  "version": "0.2.0",
   "minAppVersion": "3.6.0",
   "backends": [
     "windows",
@@ -15,24 +15,23 @@
     "browser-desktop"
   ],
   "displayName": {
-    "default": "Handscroll",
-    "zh_CN": "展卷"
+    "default": "Finder",
+    "zh_CN": "访达"
   },
   "description": {
-    "default": "Brings the macOS Finder column view to SiYuan, unrolling like a Chinese handscroll: notebooks and root documents stay resident, child columns expand rightward, ending in a preview pane with doc content, metadata and backlinks. Per-column sorting with memory, full create / rename / move / delete.",
-    "zh_CN": "向 macOS 访达分栏视图致敬：面板如手卷徐徐展开——笔记本与一级笔记常驻，子文档逐级向右展开，最右侧是正文预览 + 元信息 + 反向链接的预览面板。每栏独立排序并记忆，支持新建、重命名、移动、删除。"
+    "default": "A column-view file browser for SiYuan: notebooks and root documents stay resident, child columns expand to the right, with a preview pane showing document content and backlinks. Per-column sorting with memory, full document & notebook management.",
+    "zh_CN": "思源笔记的分栏文件浏览器：笔记本与一级笔记常驻显示，子文档逐级向右展开，预览面板显示正文与反向链接。每栏独立排序并记忆，支持文档与笔记本的新建、重命名、移动、删除。"
   },
   "readme": {
     "default": "README.md",
     "zh_CN": "README.md"
   },
   "keywords": [
-    "handscroll",
-    "展卷",
     "finder",
     "访达",
     "分栏",
     "columns",
+    "文件浏览",
     "导航",
     "navigation",
     "文档树",

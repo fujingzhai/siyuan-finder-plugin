@@ -1,25 +1,26 @@
 import { Plugin, openTab } from "siyuan";
 import type { IWebSocketData } from "siyuan";
-import { HandscrollApp } from "./app";
+import { FinderApp } from "./app";
 import { shouldRefreshForWs } from "./helpers";
 import { Store } from "./store";
 import "./style.css";
 
-const TAB_TYPE = "handscroll_tab";
+const TAB_TYPE = "finder_tab";
 
 const ICONS = `
-<symbol id="iconHandscroll" viewBox="0 0 32 32">
+<symbol id="iconSyFinder" viewBox="0 0 32 32">
   <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="3.5" y="6.5" width="5" height="19" rx="2.5"/>
-    <path d="M8.5 9h17.5a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5H8.5"/>
-    <path d="M15.5 9v14"/>
-    <path d="M22 9v14"/>
+    <rect x="4" y="4" width="24" height="24" rx="6"/>
+    <path d="M16.5 4c-2.6 3.5-4 7.5-4 12s1.4 8.5 4 12"/>
+    <path d="M9.5 13.5v3"/>
+    <path d="M23 13.5v3"/>
+    <path d="M9 21.5c2.3 1.7 4.8 2.5 7.2 2.5s4.9-.8 7.2-2.5"/>
   </g>
 </symbol>`;
 
-export default class HandscrollPlugin extends Plugin {
+export default class FinderPlugin extends Plugin {
   store!: Store;
-  private apps = new Set<HandscrollApp>();
+  private apps = new Set<FinderApp>();
   private refreshDebounce = 0;
 
   private scheduleRefresh = (event: CustomEvent<IWebSocketData>): void => {
@@ -37,35 +38,35 @@ export default class HandscrollPlugin extends Plugin {
     this.eventBus.on("ws-main", this.scheduleRefresh);
 
     const plugin = this;
-    const mountTab = (tab: { element: HTMLElement; zjApp?: HandscrollApp }) => {
-      if (tab.zjApp) {
-        plugin.apps.delete(tab.zjApp);
-        tab.zjApp.destroy();
+    const mountTab = (tab: { element: HTMLElement; finderApp?: FinderApp }) => {
+      if (tab.finderApp) {
+        plugin.apps.delete(tab.finderApp);
+        tab.finderApp.destroy();
       }
-      const app = new HandscrollApp(tab.element, { app: plugin.app, store: plugin.store });
-      tab.zjApp = app;
+      const app = new FinderApp(tab.element, { app: plugin.app, store: plugin.store });
+      tab.finderApp = app;
       plugin.apps.add(app);
       app.mount();
     };
     this.addTab({
       type: TAB_TYPE,
       init() {
-        mountTab(this as unknown as { element: HTMLElement; zjApp?: HandscrollApp });
+        mountTab(this as unknown as { element: HTMLElement; finderApp?: FinderApp });
       },
       // 思源停用再启用插件时会保留已打开的自定义页签；主动重挂载，避免旧实例残留。
       update() {
-        mountTab(this as unknown as { element: HTMLElement; zjApp?: HandscrollApp });
+        mountTab(this as unknown as { element: HTMLElement; finderApp?: FinderApp });
       },
       destroy() {
-        const app = (this as unknown as { zjApp?: HandscrollApp }).zjApp;
+        const app = (this as unknown as { finderApp?: FinderApp }).finderApp;
         if (app) plugin.apps.delete(app);
         app?.destroy();
       }
     });
 
     this.addTopBar({
-      icon: "iconHandscroll",
-      title: "展卷",
+      icon: "iconSyFinder",
+      title: "访达",
       position: "right",
       callback: () => this.openPanel()
     });
@@ -89,8 +90,8 @@ export default class HandscrollPlugin extends Plugin {
     openTab({
       app: this.app,
       custom: {
-        icon: "iconHandscroll",
-        title: "展卷",
+        icon: "iconSyFinder",
+        title: "访达",
         id: this.name + TAB_TYPE
       }
     });

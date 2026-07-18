@@ -36,7 +36,9 @@ export class FinderApp {
   private root: HTMLElement;
 
   private notebooks: NotebookInfo[] = [];
-  /** 每个笔记本的第一层文档；全部常驻在顶层网格的第二栏 */
+  /** 各笔记本的一级文档数；第一栏始终显示，不依赖当前选中状态。 */
+  private rootCounts = new Map<string, number>();
+  /** 已加载的笔记本一级文档；访达模式只保留当前笔记本，常驻模式加载全部。 */
   private rootLists = new Map<string, DocItem[]>();
   /** 当前定位的笔记本；只影响高亮与第二栏底部工具条的作用对象 */
   private activeNotebook: string | null = null;
@@ -139,8 +141,13 @@ export class FinderApp {
     // 正在读取子文档时若发生全量刷新，让旧请求失效，避免旧结果覆盖新界面。
     this.selectionSeq += 1;
     try {
-      this.notebooks = await api.lsNotebooks();
+      const [notebooks, rootCounts] = await Promise.all([
+        api.lsNotebooks(),
+        api.countRootDocsByNotebook()
+      ]);
       if (seq !== this.loadSeq || this.destroyed) return;
+      this.notebooks = notebooks;
+      this.rootCounts = rootCounts;
       const shown = this.shownNotebooks();
 
       if (!shown.some((nb) => nb.id === this.activeNotebook)) {
@@ -286,7 +293,7 @@ export class FinderApp {
     }
     for (const nb of shown) {
       const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
-      const count = nb.id === this.activeNotebook ? (this.rootLists.get(nb.id)?.length ?? null) : null;
+      const count = this.rootCounts.get(nb.id) ?? 0;
       const cell = this.buildNotebookCell(ctx, nb, count);
       cell.classList.add("zj-nbcell--finder");
       list.appendChild(cell);

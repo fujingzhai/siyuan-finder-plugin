@@ -47,6 +47,14 @@ export async function listDocs(notebook: string, path: string): Promise<DocItem[
   }));
 }
 
+/** 一次查询全部笔记本的一级文档数量，避免访达模式为了显示计数而加载每个根列表。 */
+export async function countRootDocsByNotebook(): Promise<Map<string, number>> {
+  const rows = await kernel<Array<{ box: string; count: number | string }>>("/api/query/sql", {
+    stmt: "SELECT box, COUNT(*) AS count FROM blocks WHERE type = 'd' AND path NOT LIKE '/%/%' GROUP BY box"
+  });
+  return new Map((rows || []).map((row) => [row.box, Number(row.count) || 0]));
+}
+
 export async function getHPathByID(id: string): Promise<string> {
   return kernel<string>("/api/filetree/getHPathByID", { id });
 }

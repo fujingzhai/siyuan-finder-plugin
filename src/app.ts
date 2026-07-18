@@ -48,7 +48,6 @@ export class FinderApp {
   private destroyed = false;
   private loadSeq = 0;
   private selectionSeq = 0;
-  private refreshing = false;
   /** 单击展开的延迟计时器：等一拍以便识别双击打开 */
   private clickTimer = 0;
 
@@ -71,11 +70,15 @@ export class FinderApp {
 
   mount(): void {
     this.root.classList.add("zj");
+    // 面板可聚焦：点击面板后即可用方向键导航（↑↓同栏移动，←→跨层级）
+    this.root.tabIndex = 0;
+    this.root.addEventListener("keydown", this.onKeyDown);
     this.root.innerHTML = `<div class="zj-loading">加载中…</div>`;
     void this.fullRefresh();
   }
 
   destroy(): void {
+    this.root.removeEventListener("keydown", this.onKeyDown);
     this.destroyed = true;
     this.selectionSeq += 1;
     this.previewSeq += 1;
@@ -186,9 +189,9 @@ export class FinderApp {
     for (let i = 0; i < this.childLists.length; i++) {
       columns.appendChild(this.buildChildColumn(i));
     }
-    // 与访达一致：只有无子文档的文档（叶子）才显示预览列，有子文档时由子栏承接
+    // 思源的父文档本身也有正文（不同于访达的文件夹），因此选中即预览，不分叶子与否
     const tail = this.chain[this.chain.length - 1];
-    if (tail && tail.subFileCount === 0) {
+    if (tail) {
       // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
       columns.appendChild(this.ensurePreviewPanel());
       this.updatePreview(tail);
@@ -204,6 +207,11 @@ export class FinderApp {
     columns.scrollLeft = scrollLeft;
     if ((this.chain.length || this.childLists.length) && columns.scrollWidth > columns.clientWidth + scrollLeft) {
       columns.scrollLeft = columns.scrollWidth;
+    }
+    // 键盘导航时保证选中条目在栏内可见
+    const sel = this.chain[this.chain.length - 1];
+    if (sel) {
+      this.root.querySelector(`.zj-item[data-id="${sel.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
 
@@ -224,24 +232,11 @@ export class FinderApp {
     }
     bar.appendChild(crumbs);
 
+    // 无手动刷新按钮：面板监听思源 ws 事件自动刷新，增删改与同步都会即时反映
     const btns = document.createElement("div");
     btns.className = "zj-toolbar-btns";
     btns.innerHTML = `
-      <span class="zj-tbtn" data-role="refresh" title="刷新"><svg><use xlink:href="#iconRefresh"></use></svg></span>
       <span class="zj-tbtn" data-role="settings" title="设置"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
-    btns.querySelector("[data-role=refresh]")!.addEventListener("click", async (e) => {
-      if (this.refreshing) return;
-      this.refreshing = true;
-      const icon = (e.currentTarget as HTMLElement).querySelector("svg");
-      icon?.classList.add("zj-spin");
-      try {
-        await this.fullRefresh();
-        showMessage("展卷已刷新", 2500, "info");
-      } finally {
-        this.refreshing = false;
-        icon?.classList.remove("zj-spin");
-      }
-    });
     btns.querySelector("[data-role=settings]")!.addEventListener("click", () => {
       openSettingsDialog(this.notebooks, this.store.data.settings, (patch) => {
         this.store.updateSettings(patch);
@@ -336,14 +331,18 @@ export class FinderApp {
       this.openNotebookMenu(ctx, nb, e, el);
     });
     // 点击图标唤起思源原生的图标选择面板
-    el.querySelector(".zj-icon")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.openIconPicker(e.currentTarget as HTMLElement, (emoji) => {
-        void api.setNotebookIcon(nb.id, emoji)
-          .then(() => this.fullRefresh())
-          .catch((err) => showMessage(`设置图标失败：${(err as Error).message}`, 6000, "error"));
+    const nbIcon = el.querySelector<HTMLElement>(".zj-icon");
+    if (nbIcon) {
+      nbIcon.title = "更换图标";
+      nbIcon.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.openIconPicker(nbIcon, (emoji) => {
+          void api.setNotebookIcon(nb.id, emoji)
+            .then(() => this.fullRefresh())
+            .catch((err) => showMessage(`设置图标失败：${(err as Error).message}`, 6000, "error"));
+        });
       });
-    });
+    }
 
     // 笔记本可拖拽排序（自定义顺序）
     el.draggable = true;
@@ -566,14 +565,18 @@ export class FinderApp {
       this.openItemMenu(ctx, item, e, el);
     });
     // 点击图标唤起思源原生的图标选择面板
-    el.querySelector(".zj-icon")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.openIconPicker(e.currentTarget as HTMLElement, (emoji) => {
-        void api.setDocIcon(item.id, emoji)
-          .then(() => this.fullRefresh())
-          .catch((err) => showMessage(`设置图标失败：${(err as Error).message}`, 6000, "error"));
+    const docIcon = el.querySelector<HTMLElement>(".zj-icon");
+    if (docIcon) {
+      docIcon.title = "更换图标";
+      docIcon.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.openIconPicker(docIcon, (emoji) => {
+          void api.setDocIcon(item.id, emoji)
+            .then(() => this.fullRefresh())
+            .catch((err) => showMessage(`设置图标失败：${(err as Error).message}`, 6000, "error"));
+        });
       });
-    });
+    }
 
     el.addEventListener("dragstart", (e) => {
       this.dragging = { kind: "doc", item, fromKey: ctx.key };
@@ -589,6 +592,64 @@ export class FinderApp {
     this.bindDropTarget(el, ctx, item);
     return el;
   }
+
+  /** 某一层当前显示顺序的完整条目列表；第 0 层为第二栏全部分组按显示顺序拼接。 */
+  private displayedColumn(level: number): DocItem[] {
+    if (level === 0) {
+      const result: DocItem[] = [];
+      const sorted = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY));
+      for (const nb of sorted) {
+        const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
+        result.push(...sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx)));
+      }
+      return result;
+    }
+    const parent = this.chain[level - 1];
+    if (!parent) return [];
+    const ctx: ColumnCtx = { key: parent.id, box: parent.box, parentDoc: parent, title: parent.title };
+    return sortItems(this.childLists[level - 1] || [], this.prefFor(ctx));
+  }
+
+  /** 方向键导航：↑↓在本栏逐条移动（第二栏可跨笔记本组），←回上一层，→进入子级。 */
+  private onKeyDown = (e: KeyboardEvent): void => {
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    if ((e.target as HTMLElement).isContentEditable) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const level = this.chain.length - 1;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const lv = Math.max(level, 0);
+      const list = this.displayedColumn(lv);
+      if (!list.length) return;
+      let idx: number;
+      if (level < 0) {
+        idx = e.key === "ArrowDown" ? 0 : list.length - 1;
+      } else {
+        const cur = list.findIndex((d) => d.id === this.chain[level].id);
+        idx = cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1);
+        if (idx < 0 || idx >= list.length) return;
+      }
+      void this.selectItem(lv, list[idx]);
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      if (this.chain.length > 1) {
+        void this.selectItem(this.chain.length - 2, this.chain[this.chain.length - 2]);
+      } else if (this.chain.length === 1) {
+        this.selectionSeq += 1;
+        this.chain = [];
+        this.childLists = [];
+        this.render();
+      }
+      return;
+    }
+    // ArrowRight：进入子级（选中第一个子文档）；尚无选中时从第二栏第一条开始
+    const nextList = this.displayedColumn(this.chain.length);
+    if (nextList.length) {
+      void this.selectItem(this.chain.length, nextList[0]);
+    }
+  };
 
   /** 点击的即时选中反馈：仅同栏内换高亮，等待真正的展开渲染。 */
   private markSelection(el: HTMLElement): void {
@@ -1067,8 +1128,11 @@ export class FinderApp {
             <span class="zj-backlink-title">${escapeHTML(b.name)}</span>
           </div>`).join("")
       : `<div class="zj-preview-loading">暂无反向链接</div>`;
-    const mentions = backs.mentionsCount > 0
-      ? `<div class="zj-preview-loading">另有 ${backs.mentionsCount} 处未链接的提及</div>`
+    // 提及 = 正文出现了本篇标题/别名等字样、但未做成引用链接的地方，与反链分列
+    const mentionsSection = backs.mentionsCount > 0
+      ? `<div class="zj-info-section">
+          <div class="zj-info-caption">提及 · ${backs.mentionsCount}</div>
+        </div>`
       : "";
 
     return `
@@ -1080,8 +1144,8 @@ export class FinderApp {
       <div class="zj-info-section">
         <div class="zj-info-caption">反向链接</div>
         ${backRows}
-        ${mentions}
-      </div>`;
+      </div>
+      ${mentionsSection}`;
   }
 
   // ---------- 拖拽 ----------

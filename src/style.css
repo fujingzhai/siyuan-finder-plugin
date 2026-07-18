@@ -7,6 +7,11 @@
   background: var(--b3-theme-background);
 }
 
+/* 面板可聚焦以接收方向键，不显示聚焦框 */
+.zj:focus {
+  outline: none;
+}
+
 .zj-loading {
   padding: 32px;
   text-align: center;
@@ -259,21 +264,26 @@
   opacity: 0.4;
 }
 
-/* 图标可点击更换：悬停给出轻微提示 */
+/* 图标可点击更换：悬停样式与思源文档树一致（--b3-list-icon-hover），并轻微放大 */
 .zj-icon {
   flex-shrink: 0;
-  width: 16px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
-  border-radius: 4px;
-  padding: 1px 0;
+  border-radius: var(--b3-border-radius);
+  transition: transform 0.1s ease, background-color 0.1s ease;
 }
 
 .zj-item .zj-icon:hover,
 .zj-nbcell .zj-icon:hover {
-  background: var(--b3-theme-surface-lighter);
+  background-color: var(--b3-list-icon-hover);
+  transform: scale(1.15);
 }
 
 .zj-icon--img {

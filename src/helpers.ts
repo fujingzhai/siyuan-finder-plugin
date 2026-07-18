@@ -31,3 +31,21 @@ export function validateDocTitle(title: string): string | null {
 export function moveIdToEnd(ids: string[], id: string): string[] {
   return [...ids.filter((value) => value !== id), id];
 }
+
+type ArrowShortcutEvent = Pick<
+  KeyboardEvent,
+  "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"
+>;
+
+/**
+ * 当前栏首尾跳转：macOS 使用 Command，Windows/Linux 使用 Ctrl。
+ * 排除其他修饰键，避免吞掉思源或系统已有的组合快捷键。
+ */
+export function isEdgeJumpShortcut(event: ArrowShortcutEvent, platform: string): boolean {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false;
+  if (event.altKey || event.shiftKey) return false;
+  const isMac = /^(Mac|iPhone|iPad|iPod)/i.test(platform);
+  return isMac
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+}

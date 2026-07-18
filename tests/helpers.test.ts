@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  isEdgeJumpShortcut,
   moveIdToEnd,
   selectionRevealSelector,
   shouldRefreshForWs,
@@ -28,4 +29,15 @@ test("document titles cannot become accidental paths", () => {
 test("dropping on a parent background moves the item to the end", () => {
   assert.deepEqual(moveIdToEnd(["a", "b", "c"], "b"), ["a", "c", "b"]);
   assert.deepEqual(moveIdToEnd(["a", "b"], "c"), ["a", "b", "c"]);
+});
+
+test("edge jump shortcut follows the current desktop platform", () => {
+  const key = "ArrowDown";
+  const plain = { key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+  assert.equal(isEdgeJumpShortcut({ ...plain, metaKey: true }, "MacIntel"), true);
+  assert.equal(isEdgeJumpShortcut({ ...plain, ctrlKey: true }, "MacIntel"), false);
+  assert.equal(isEdgeJumpShortcut({ ...plain, ctrlKey: true }, "Win32"), true);
+  assert.equal(isEdgeJumpShortcut({ ...plain, metaKey: true }, "Win32"), false);
+  assert.equal(isEdgeJumpShortcut({ ...plain, ctrlKey: true, shiftKey: true }, "Win32"), false);
+  assert.equal(isEdgeJumpShortcut({ ...plain, key: "ArrowLeft", metaKey: true }, "MacIntel"), false);
 });

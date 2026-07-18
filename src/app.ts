@@ -7,7 +7,7 @@ import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_ICONS, SORT_LABELS }
 import { docIconHTML, escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
-import { moveIdToEnd, selectionRevealSelector, validateDocTitle } from "./helpers";
+import { isEdgeJumpShortcut, moveIdToEnd, selectionRevealSelector, validateDocTitle } from "./helpers";
 
 /** 一个文档列（或第二栏分区）的父级上下文 */
 interface ColumnCtx {
@@ -684,10 +684,17 @@ export class FinderApp {
     return sortItems(this.childLists[level - 1] || [], this.prefFor(ctx));
   }
 
-  /** 方向键导航：↑↓在本栏逐条移动（第二栏可跨笔记本组），←回上一层，→进入子级。 */
+  /**
+   * 面板局部方向键导航：↑↓逐条移动，←→跨层级；
+   * macOS 的 ⌘↑/⌘↓、Windows/Linux 的 Ctrl+↑/Ctrl+↓ 跳到当前栏首尾。
+   */
   private onKeyDown = (e: KeyboardEvent): void => {
     if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
-    if ((e.target as HTMLElement).isContentEditable) return;
+    const target = e.target as HTMLElement;
+    if (target.isContentEditable || target.closest("input, textarea, select, [contenteditable=true]")) return;
+    const edgeJump = isEdgeJumpShortcut(e, navigator.platform);
+    // 只接管约定的首尾跳转；其他带修饰键的方向键留给思源或操作系统。
+    if ((e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) && !edgeJump) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -697,8 +704,11 @@ export class FinderApp {
       if (!shown.length) return;
       if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         const cur = shown.findIndex((n) => n.id === this.activeNotebook);
-        const idx = cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1);
+        const idx = edgeJump
+          ? (e.key === "ArrowDown" ? shown.length - 1 : 0)
+          : (cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1));
         if (idx < 0 || idx >= shown.length) return;
+        if (idx === cur) return;
         this.locateNotebook(shown[idx].id, true);
         return;
       }
@@ -716,8 +726,11 @@ export class FinderApp {
       const list = this.displayedColumn(level);
       if (!list.length) return;
       const cur = list.findIndex((d) => d.id === this.chain[level].id);
-      const idx = cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1);
+      const idx = edgeJump
+        ? (e.key === "ArrowDown" ? list.length - 1 : 0)
+        : (cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1));
       if (idx < 0 || idx >= list.length) return;
+      if (idx === cur) return;
       void this.selectItem(level, list[idx], true);
       return;
     }

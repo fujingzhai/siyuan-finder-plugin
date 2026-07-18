@@ -151,6 +151,54 @@ export async function getBacklinks(id: string): Promise<BacklinkSummary> {
   };
 }
 
+// ---------- 文档关系图 ----------
+
+export interface GraphNode {
+  id: string;
+  label: string;
+  type: string;
+  size: number;
+}
+
+export interface GraphLink {
+  from: string;
+  to: string;
+}
+
+/** getLocalGraph 缺 conf 会报错；优先用用户自己的本地关系图配置，保证过滤行为与原生一致 */
+const FALLBACK_LOCAL_GRAPH_CONF: Record<string, unknown> = {
+  dailyNote: false,
+  type: {
+    tag: false, paragraph: false, heading: false, math: false, code: false,
+    table: false, list: false, listItem: false, blockquote: false, super: false, callout: false
+  }
+};
+
+let localGraphConf: Promise<Record<string, unknown>> | null = null;
+
+function graphConf(): Promise<Record<string, unknown>> {
+  if (!localGraphConf) {
+    localGraphConf = kernel<{ conf?: { graph?: { local?: Record<string, unknown> } } }>("/api/system/getConf", {})
+      .then((d) => d.conf?.graph?.local || FALLBACK_LOCAL_GRAPH_CONF)
+      .catch(() => FALLBACK_LOCAL_GRAPH_CONF);
+  }
+  return localGraphConf;
+}
+
+/** 当前文档的关系图（非全局），失败时返回空图。 */
+export async function getLocalGraph(id: string): Promise<{ nodes: GraphNode[]; links: GraphLink[] }> {
+  try {
+    const conf = await graphConf();
+    const data = await kernel<{ nodes: GraphNode[] | null; links: GraphLink[] | null }>(
+      "/api/graph/getLocalGraph",
+      { id, k: "", conf }
+    );
+    return { nodes: data.nodes || [], links: data.links || [] };
+  } catch {
+    return { nodes: [], links: [] };
+  }
+}
+
 export function openDoc(app: App, id: string): void {
   openTab({ app, doc: { id } });
 }

@@ -5,6 +5,7 @@ import type { Store } from "./store";
 import type { DocItem, NotebookInfo, SortBy, SortPref } from "./types";
 import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_LABELS } from "./types";
 import { escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
+import { drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
 import { moveIdToEnd, validateDocTitle } from "./helpers";
 
@@ -208,16 +209,31 @@ export class FinderApp {
     if ((this.chain.length || this.childLists.length) && columns.scrollWidth > columns.clientWidth + scrollLeft) {
       columns.scrollLeft = columns.scrollWidth;
     }
-    // 键盘导航时保证选中条目在栏内可见
+    // 键盘导航时保证选中条目（或定位的笔记本）在栏内可见
     const sel = this.chain[this.chain.length - 1];
     if (sel) {
       this.root.querySelector(`.zj-item[data-id="${sel.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else if (this.activeNotebook) {
+      this.root.querySelector(`.zj-nbcell[data-nb-id="${this.activeNotebook}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
 
   private buildToolbar(): HTMLElement {
     const bar = document.createElement("div");
     bar.className = "zj-toolbar";
+
+    // 设置按钮在最左，面包屑随后；无手动刷新按钮（ws 事件自动刷新）
+    const btns = document.createElement("div");
+    btns.className = "zj-toolbar-btns";
+    btns.innerHTML = `
+      <span class="zj-tbtn" data-role="settings" title="设置"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
+    btns.querySelector("[data-role=settings]")!.addEventListener("click", () => {
+      openSettingsDialog(this.notebooks, this.store.data.settings, (patch) => {
+        this.store.updateSettings(patch);
+        void this.fullRefresh();
+      });
+    });
+    bar.appendChild(btns);
 
     const crumbs = document.createElement("div");
     crumbs.className = "zj-crumbs";
@@ -231,19 +247,6 @@ export class FinderApp {
       crumbs.innerHTML = `<span class="zj-crumb-hint">单击展开与预览，双击打开笔记，点击图标可更换</span>`;
     }
     bar.appendChild(crumbs);
-
-    // 无手动刷新按钮：面板监听思源 ws 事件自动刷新，增删改与同步都会即时反映
-    const btns = document.createElement("div");
-    btns.className = "zj-toolbar-btns";
-    btns.innerHTML = `
-      <span class="zj-tbtn" data-role="settings" title="设置"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
-    btns.querySelector("[data-role=settings]")!.addEventListener("click", () => {
-      openSettingsDialog(this.notebooks, this.store.data.settings, (patch) => {
-        this.store.updateSettings(patch);
-        void this.fullRefresh();
-      });
-    });
-    bar.appendChild(btns);
     return bar;
   }
 
@@ -317,6 +320,7 @@ export class FinderApp {
   private buildNotebookCell(ctx: ColumnCtx, nb: NotebookInfo, count: number): HTMLElement {
     const el = document.createElement("div");
     el.className = "zj-nbcell";
+    el.dataset.nbId = nb.id;
     if (nb.id === this.activeNotebook) el.classList.add("zj-nbcell--active");
     el.innerHTML = `
       <span class="zj-nbrow">
@@ -617,20 +621,34 @@ export class FinderApp {
     e.preventDefault();
     e.stopPropagation();
 
+    // 未选中任何文档时，方向键在第一栏（笔记本）上移动
+    if (this.chain.length === 0) {
+      const shown = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY));
+      if (!shown.length) return;
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        const cur = shown.findIndex((n) => n.id === this.activeNotebook);
+        const idx = cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1);
+        if (idx < 0 || idx >= shown.length) return;
+        this.locateNotebook(shown[idx].id);
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        const nb = shown.find((n) => n.id === this.activeNotebook) || shown[0];
+        const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
+        const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
+        if (items.length) void this.selectItem(0, items[0]);
+      }
+      return;
+    }
+
     const level = this.chain.length - 1;
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-      const lv = Math.max(level, 0);
-      const list = this.displayedColumn(lv);
+      const list = this.displayedColumn(level);
       if (!list.length) return;
-      let idx: number;
-      if (level < 0) {
-        idx = e.key === "ArrowDown" ? 0 : list.length - 1;
-      } else {
-        const cur = list.findIndex((d) => d.id === this.chain[level].id);
-        idx = cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1);
-        if (idx < 0 || idx >= list.length) return;
-      }
-      void this.selectItem(lv, list[idx]);
+      const cur = list.findIndex((d) => d.id === this.chain[level].id);
+      const idx = cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1);
+      if (idx < 0 || idx >= list.length) return;
+      void this.selectItem(level, list[idx]);
       return;
     }
     if (e.key === "ArrowLeft") {
@@ -644,7 +662,7 @@ export class FinderApp {
       }
       return;
     }
-    // ArrowRight：进入子级（选中第一个子文档）；尚无选中时从第二栏第一条开始
+    // ArrowRight：进入子级（选中第一个子文档）
     const nextList = this.displayedColumn(this.chain.length);
     if (nextList.length) {
       void this.selectItem(this.chain.length, nextList[0]);
@@ -1094,19 +1112,30 @@ export class FinderApp {
     }
 
     try {
-      const [info, backs] = await Promise.all([api.getDocInfo(doc.id), api.getBacklinks(doc.id)]);
+      const [info, backs, graph] = await Promise.all([
+        api.getDocInfo(doc.id),
+        api.getBacklinks(doc.id),
+        api.getLocalGraph(doc.id)
+      ]);
       if (seq !== this.previewSeq || this.destroyed || !this.previewInfoEl) return;
-      this.previewInfoEl.innerHTML = this.renderInfoHTML(doc, info, backs);
+      const hasGraph = graph.nodes.length > 1;
+      this.previewInfoEl.innerHTML = this.renderInfoHTML(doc, info, backs, hasGraph);
       this.previewInfoEl.querySelectorAll<HTMLElement>("[data-open-id]").forEach((el) => {
         el.addEventListener("click", () => api.openDoc(this.app, el.dataset.openId!));
       });
+      if (hasGraph) {
+        const canvas = this.previewInfoEl.querySelector<HTMLCanvasElement>(".zj-graph");
+        if (canvas) {
+          drawLocalGraph(canvas, graph.nodes, graph.links, doc.id, (id) => api.openDoc(this.app, id));
+        }
+      }
     } catch (err) {
       if (seq !== this.previewSeq || this.destroyed || !this.previewInfoEl) return;
       this.previewInfoEl.innerHTML = `<div class="zj-preview-loading">信息读取失败：${escapeHTML((err as Error).message)}</div>`;
     }
   }
 
-  private renderInfoHTML(doc: DocItem, info: api.DocInfo, backs: api.BacklinkSummary): string {
+  private renderInfoHTML(doc: DocItem, info: api.DocInfo, backs: api.BacklinkSummary, hasGraph: boolean): string {
     const metaRows = [
       ["创建", fmtTime(doc.ctime)],
       ["更新", fmtTime(doc.mtime)],
@@ -1135,12 +1164,19 @@ export class FinderApp {
         </div>`
       : "";
 
+    const graphSection = hasGraph
+      ? `<div class="zj-info-section">
+          <div class="zj-info-caption">关系图</div>
+          <canvas class="zj-graph"></canvas>
+        </div>`
+      : "";
+
     return `
       <div class="zj-info-section">
-        <div class="zj-info-caption">信息</div>
         ${metaRows}
         ${chipsHTML}
       </div>
+      ${graphSection}
       <div class="zj-info-section">
         <div class="zj-info-caption">反向链接</div>
         ${backRows}

@@ -6,7 +6,7 @@ const dist = resolve(root, "dist");
 
 mkdirSync(dist, { recursive: true });
 
-for (const file of ["plugin.json", "README.md", "README_en_US.md", "CHANGELOG.md", "LICENSE", "icon.png", "preview.png"]) {
+for (const file of ["plugin.json", "README.md", "README_en_US.md", "CHANGELOG.md", "LICENSE", "icon.png", "icon.svg", "preview.png"]) {
   const source = resolve(root, file);
   if (existsSync(source)) {
     copyFileSync(source, resolve(dist, file));

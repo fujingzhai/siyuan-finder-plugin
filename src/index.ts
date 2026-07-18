@@ -9,13 +9,41 @@ const TAB_TYPE = "finder_tab";
 
 const ICONS = `
 <symbol id="iconSyFinder" viewBox="0 0 32 32">
-  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="4" y="4" width="24" height="24" rx="6"/>
-    <path d="M16.5 4c-2.6 3.5-4 7.5-4 12s1.4 8.5 4 12"/>
-    <path d="M9.5 13.5v3"/>
-    <path d="M23 13.5v3"/>
-    <path d="M9 21.5c2.3 1.7 4.8 2.5 7.2 2.5s4.9-.8 7.2-2.5"/>
+  <rect x="3" y="3" width="26" height="26" rx="6.5" fill="#d23f31"/>
+  <path d="M16.4 3.1c-2.6 3.7-4 8-4 12.7 0 5 1.4 9.4 4.1 13.1H9.6A6.6 6.6 0 0 1 3 22.4V9.6A6.6 6.6 0 0 1 9.6 3h6.8Z" fill="#fff" fill-opacity=".92"/>
+  <g fill="none" stroke="#d23f31" stroke-width="1.8" stroke-linecap="round">
+    <path d="M8.7 13.7v2.5"/><path d="M8.2 21.7c2.5 1.7 5.2 2.4 8.2 2.4"/>
   </g>
+  <g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round">
+    <path d="M22.8 13.7v2.5"/><path d="M16.4 24.1c2.8 0 5.4-.8 7.7-2.4"/>
+  </g>
+</symbol>
+<symbol id="iconSySortTree" viewBox="0 0 32 32">
+  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 7v18M8 11h6M8 21h6"/><rect x="14" y="7" width="11" height="7" rx="2"/><rect x="14" y="18" width="11" height="7" rx="2"/>
+  </g>
+</symbol>
+<symbol id="iconSySortNameAsc" viewBox="0 0 32 32">
+  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 24 10 8l5 16M7 18h6M23 7v18M19 21l4 4 4-4"/></g>
+</symbol>
+<symbol id="iconSySortNameDesc" viewBox="0 0 32 32">
+  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h10L5 24h10M23 7v18M19 21l4 4 4-4"/></g>
+</symbol>
+<symbol id="iconSySortUpdatedDesc" viewBox="0 0 32 32">
+  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="15" r="7"/><path d="M12 11v4l3 2M24 7v18M20 21l4 4 4-4"/></g>
+</symbol>
+<symbol id="iconSySortUpdatedAsc" viewBox="0 0 32 32">
+  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="17" r="7"/><path d="M12 13v4l3 2M24 25V7M20 11l4-4 4 4"/></g>
+</symbol>
+<symbol id="iconSySortCreatedDesc" viewBox="0 0 32 32">
+  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h10l4 4v15H5zM15 6v5h4M8 17h8M12 13v8M25 7v18M21 21l4 4 4-4"/></g>
+</symbol>
+<symbol id="iconSySortCreatedAsc" viewBox="0 0 32 32">
+  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h10l4 4v15H5zM15 6v5h4M8 17h8M12 13v8M25 25V7M21 11l4-4 4 4"/></g>
+</symbol>
+<symbol id="iconSySortCustom" viewBox="0 0 32 32">
+  <g fill="currentColor"><circle cx="8" cy="10" r="2"/><circle cx="8" cy="16" r="2"/><circle cx="8" cy="22" r="2"/><circle cx="14" cy="10" r="2"/><circle cx="14" cy="16" r="2"/><circle cx="14" cy="22" r="2"/></g>
+  <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 7v18M20 11l4-4 4 4M20 21l4 4 4-4"/></g>
 </symbol>`;
 
 export default class FinderPlugin extends Plugin {

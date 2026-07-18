@@ -40,6 +40,7 @@ declare module "siyuan" {
 
   export interface IMenuItemOption {
     icon?: string;
+    checked?: boolean;
     label: string;
     click?: () => void;
     submenu?: IMenuItemOption[];

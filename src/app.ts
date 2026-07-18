@@ -3,7 +3,7 @@ import { showMessage } from "siyuan";
 import * as api from "./api";
 import type { Store } from "./store";
 import type { DocItem, NotebookInfo, SortBy, SortPref } from "./types";
-import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_LABELS } from "./types";
+import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_ICONS, SORT_LABELS } from "./types";
 import { docIconHTML, escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
@@ -442,7 +442,7 @@ export class FinderApp {
     const label = NOTEBOOK_SORTS.find((s) => s.by === pref.by)?.label || "跟随文档树";
     footer.innerHTML = `
       <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="笔记本排序">
-        <svg><use xlink:href="#iconSort"></use></svg><span>${label}</span>
+        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg><span>${label}</span>
       </button>
       <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="新建笔记本">
         <svg><use xlink:href="#iconAdd"></use></svg>
@@ -452,7 +452,8 @@ export class FinderApp {
       const menu = new Menu();
       for (const s of NOTEBOOK_SORTS) {
         menu.addItem({
-          icon: pref.by === s.by ? "iconSelect" : undefined,
+          icon: SORT_ICONS[s.by],
+          checked: pref.by === s.by,
           label: s.label,
           click: () => {
             if (s.by === "custom" && !(this.store.sortPref(NOTEBOOKS_KEY).manual || []).length) {
@@ -489,7 +490,7 @@ export class FinderApp {
     const pref = this.store.sortPref(ROOT_DOCS_KEY);
     footer.innerHTML = `
       <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="本栏排序（对全部笔记本的一级笔记统一生效）">
-        <svg><use xlink:href="#iconSort"></use></svg><span>${SORT_LABELS[pref.by]}</span>
+        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg><span>${SORT_LABELS[pref.by]}</span>
       </button>
       <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="在「${escapeHTML(nb.name)}」根部新建文档">
         <svg><use xlink:href="#iconAdd"></use></svg>
@@ -499,7 +500,8 @@ export class FinderApp {
       const menu = new Menu();
       for (const by of SORT_ORDER) {
         menu.addItem({
-          icon: pref.by === by ? "iconSelect" : undefined,
+          icon: SORT_ICONS[by],
+          checked: pref.by === by,
           label: SORT_LABELS[by],
           click: () => this.applyRootDocsSort(by)
         });
@@ -569,7 +571,7 @@ export class FinderApp {
     const pref = this.store.sortPref(ctx.key);
     footer.innerHTML = `
       <button class="b3-button b3-button--outline zj-fbtn${pref.by === "doctree" ? "" : " zj-fbtn--on"}" data-role="sort" title="本栏排序（每一栏可分别设置并记忆）">
-        <svg><use xlink:href="#iconSort"></use></svg><span>${SORT_LABELS[pref.by]}</span>
+        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg><span>${SORT_LABELS[pref.by]}</span>
       </button>
       <button class="b3-button b3-button--outline zj-fbtn zj-fbtn--sq" data-role="add" title="在本栏新建文档">
         <svg><use xlink:href="#iconAdd"></use></svg>
@@ -809,7 +811,8 @@ export class FinderApp {
     const pref = this.store.sortPref(ctx.key);
     for (const by of SORT_ORDER) {
       menu.addItem({
-        icon: pref.by === by ? "iconSelect" : undefined,
+        icon: SORT_ICONS[by],
+        checked: pref.by === by,
         label: SORT_LABELS[by],
         click: () => this.applySort(ctx, by)
       });

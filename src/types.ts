@@ -79,3 +79,15 @@ export const SORT_LABELS: Record<SortBy, string> = {
   createdAsc: "创建时间 旧→新",
   custom: "自定义（拖拽排序）"
 };
+
+/** 每一种排序依据都有自己的图形，按钮和菜单共用同一套语义。 */
+export const SORT_ICONS: Record<SortBy, string> = {
+  doctree: "iconSySortTree",
+  nameAsc: "iconSySortNameAsc",
+  nameDesc: "iconSySortNameDesc",
+  updatedDesc: "iconSySortUpdatedDesc",
+  updatedAsc: "iconSySortUpdatedAsc",
+  createdDesc: "iconSySortCreatedDesc",
+  createdAsc: "iconSySortCreatedAsc",
+  custom: "iconSySortCustom"
+};

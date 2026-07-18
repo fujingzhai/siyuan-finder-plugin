@@ -42,6 +42,11 @@ export function iconHTML(item: DocItem, cls = "zj-icon"): string {
   return iconRender(item.icon, item.subFileCount > 0 ? "📁" : "📄", cls);
 }
 
+/** 已知是文档、但没有完整 DocItem 时渲染其自身图标（反链列表等）。 */
+export function docIconHTML(icon: string, cls = "zj-icon"): string {
+  return iconRender(icon, "📄", cls);
+}
+
 export function notebookIconHTML(nb: NotebookInfo, cls = "zj-icon"): string {
   return iconRender(nb.icon, "🗃️", cls);
 }

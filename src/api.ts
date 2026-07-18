@@ -128,7 +128,7 @@ interface RawBacklink {
 }
 
 export interface BacklinkSummary {
-  docs: Array<{ id: string; name: string; hPath: string }>;
+  docs: Array<{ id: string; name: string; hPath: string; icon: string }>;
   linkRefsCount: number;
   mentionsCount: number;
 }
@@ -140,12 +140,22 @@ export async function getBacklinks(id: string): Promise<BacklinkSummary> {
     linkRefsCount: number;
     mentionsCount: number;
   }>("/api/ref/getBacklink2", { id, sort: "3", mSort: "3", k: "", mk: "" });
+  const docs = await Promise.all((data.backlinks || []).map(async (backlink) => {
+    let icon = "";
+    try {
+      icon = (await getDocInfo(backlink.id)).ial?.icon || "";
+    } catch {
+      // 个别反链文档刚被移动或删除时，仍保留默认文档图标。
+    }
+    return {
+      id: backlink.id,
+      name: backlink.name || backlink.hPath || "未命名",
+      hPath: backlink.hPath || "",
+      icon
+    };
+  }));
   return {
-    docs: (data.backlinks || []).map((b) => ({
-      id: b.id,
-      name: b.name || b.hPath || "未命名",
-      hPath: b.hPath || ""
-    })),
+    docs,
     linkRefsCount: data.linkRefsCount || 0,
     mentionsCount: data.mentionsCount || 0
   };

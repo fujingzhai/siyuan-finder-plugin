@@ -217,7 +217,7 @@ export function openSettingsDialog(
             <input type="radio" name="zj-root-mode" value="finder"
               ${settings.rootMode === "finder" ? "checked" : ""}>
             <span>
-              <strong>仅笔记本常驻（访达模式）</strong>
+              <strong>仅笔记本常驻</strong>
               <small>适合直接用较多笔记本统摄内容；选中笔记本后逐层向右展开。</small>
             </span>
           </label>

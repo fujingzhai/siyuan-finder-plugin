@@ -10,10 +10,12 @@
     "make-install": "pnpm build && node scripts/install.mjs"
   },
   "devDependencies": {
+    "@types/d3-force": "^3.0.10",
     "typescript": "^5.9.3",
     "vite": "^7.2.7"
   },
   "dependencies": {
+    "d3-force": "^3.0.0",
     "siyuan": "^1.2.1"
   }
 }

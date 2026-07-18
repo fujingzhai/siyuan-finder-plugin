@@ -4,7 +4,7 @@ import * as api from "./api";
 import type { Store } from "./store";
 import type { DocItem, NotebookInfo, SortBy, SortPref } from "./types";
 import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_LABELS } from "./types";
-import { escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
+import { docIconHTML, escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
 import { moveIdToEnd, validateDocTitle } from "./helpers";
@@ -240,7 +240,7 @@ export class FinderApp {
     const bar = document.createElement("div");
     bar.className = "zj-toolbar";
 
-    // 设置按钮在最左，面包屑随后；无手动刷新按钮（ws 事件自动刷新）
+    // 面包屑在左，设置按钮固定在右上角；无手动刷新按钮（ws 事件自动刷新）。
     const btns = document.createElement("div");
     btns.className = "zj-toolbar-btns";
     btns.innerHTML = `
@@ -251,8 +251,6 @@ export class FinderApp {
         void this.fullRefresh();
       });
     });
-    bar.appendChild(btns);
-
     const crumbs = document.createElement("div");
     crumbs.className = "zj-crumbs";
     const nb = this.notebooks.find((n) => n.id === this.activeNotebook);
@@ -265,6 +263,7 @@ export class FinderApp {
       crumbs.innerHTML = `<span class="zj-crumb-hint">单击展开与预览，双击打开笔记，点击图标可更换</span>`;
     }
     bar.appendChild(crumbs);
+    bar.appendChild(btns);
     return bar;
   }
 
@@ -1199,7 +1198,7 @@ export class FinderApp {
       if (hasGraph) {
         const canvas = this.previewInfoEl.querySelector<HTMLCanvasElement>(".zj-graph");
         if (canvas) {
-          drawLocalGraph(canvas, graph.nodes, graph.links, doc.id, (id) => api.openDoc(this.app, id), 210);
+          drawLocalGraph(canvas, graph.nodes, graph.links, doc.id, (id) => api.openDoc(this.app, id));
         }
       }
     } catch (err) {
@@ -1225,18 +1224,22 @@ export class FinderApp {
     if (ial.memo) chips.push(`<span class="zj-chip" title="备注">📝 ${escapeHTML(ial.memo)}</span>`);
     const chipsHTML = chips.length ? `<div class="zj-chips">${chips.join("")}</div>` : "";
 
-    const backRows = backs.docs.length
-      ? backs.docs.map((b) => `
+    const backlinksSection = backs.docs.length
+      ? `<div class="zj-info-section">
+          <div class="zj-info-caption">反向链接</div>
+          <div class="zj-backlinks">
+            ${backs.docs.map((b) => `
           <div class="zj-backlink" data-open-id="${b.id}" title="${escapeHTML(b.hPath || b.name)}">
-            <svg class="zj-backlink-icon"><use xlink:href="#iconRef"></use></svg>
+            ${docIconHTML(b.icon, "zj-backlink-icon")}
             <span class="zj-backlink-title">${escapeHTML(b.name)}</span>
-          </div>`).join("")
-      : `<div class="zj-preview-loading">暂无反向链接</div>`;
+          </div>`).join("")}
+          </div>
+        </div>`
+      : "";
     const graphSection = hasGraph
       ? `<div class="zj-info-section zj-graph-section">
           <div class="zj-info-caption">关系图</div>
           <canvas class="zj-graph"></canvas>
-          <div class="zj-graph-hint">滚轮缩放 · 拖动空白平移 · 拖动节点调整</div>
         </div>`
       : "";
 
@@ -1247,10 +1250,7 @@ export class FinderApp {
             ${metaRows}
             ${chipsHTML}
           </div>
-          <div class="zj-info-section">
-            <div class="zj-info-caption">反向链接</div>
-            ${backRows}
-          </div>
+          ${backlinksSection}
         </div>
         ${graphSection}
       </div>

@@ -2,7 +2,7 @@
   "name": "siyuan-finder-plugin",
   "author": "游夏",
   "url": "https://github.com/fujingzhai/siyuan-finder-plugin",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "minAppVersion": "3.6.0",
   "backends": [
     "windows",

@@ -1254,12 +1254,15 @@ export class FinderApp {
   }
 
   private renderInfoHTML(doc: DocItem, info: api.DocInfo, backs: api.BacklinkSummary, hasGraph: boolean): string {
-    const metaRows = [
+    const meta: Array<[string, string]> = [
       ["创建", fmtTime(doc.ctime)],
-      ["更新", fmtTime(doc.mtime)],
-      ["子文档", doc.subFileCount ? String(doc.subFileCount) : "无"],
-      ...(backs.mentionsCount > 0 ? [["提及", String(backs.mentionsCount)]] : [])
-    ].map(([k, v]) => `<div class="zj-meta-row"><span class="zj-meta-key">${k}</span><span class="zj-meta-val">${escapeHTML(v)}</span></div>`).join("");
+      ["更新", fmtTime(doc.mtime)]
+    ];
+    if (doc.subFileCount > 0) meta.push(["子文档", String(doc.subFileCount)]);
+    if (backs.mentionsCount > 0) meta.push(["提及", String(backs.mentionsCount)]);
+    const metaRows = meta
+      .map(([k, v]) => `<div class="zj-meta-row"><span class="zj-meta-key">${k}</span><span class="zj-meta-val">${escapeHTML(v)}</span></div>`)
+      .join("");
 
     const ial = info.ial || {};
     const chips: string[] = [];

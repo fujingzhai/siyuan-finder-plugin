@@ -10,13 +10,9 @@ const TAB_TYPE = "finder_tab";
 const ICONS = `
 <symbol id="iconSyFinder" viewBox="0 0 32 32">
   <rect x="3" y="3" width="26" height="26" rx="6.5" fill="#d23f31"/>
-  <path d="M16.4 3.1c-2.6 3.7-4 8-4 12.7 0 5 1.4 9.4 4.1 13.1H9.6A6.6 6.6 0 0 1 3 22.4V9.6A6.6 6.6 0 0 1 9.6 3h6.8Z" fill="#fff" fill-opacity=".92"/>
-  <g fill="none" stroke="#d23f31" stroke-width="1.8" stroke-linecap="round">
-    <path d="M8.7 13.7v2.5"/><path d="M8.2 21.7c2.5 1.7 5.2 2.4 8.2 2.4"/>
-  </g>
-  <g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round">
-    <path d="M22.8 13.7v2.5"/><path d="M16.4 24.1c2.8 0 5.4-.8 7.7-2.4"/>
-  </g>
+  <path d="M17.7 3h4.8A6.5 6.5 0 0 1 29 9.5v13a6.5 6.5 0 0 1-6.5 6.5h-3.1c-.8-3.2-1.3-6.5-1.5-10h-3.4c-.8 0-1.2-.7-1-1.4.9-5.2 2.3-10.1 4.2-14.6Z" fill="#eceff1"/>
+  <g fill="#25282c"><rect x="9" y="11.5" width="2" height="4.5" rx="1"/><rect x="22" y="11.5" width="2" height="4.5" rx="1"/></g>
+  <path d="M8.5 20.5c3.3 3.5 9.8 3.9 14.5-.4" fill="none" stroke="#25282c" stroke-width="1.9" stroke-linecap="round"/>
 </symbol>
 <symbol id="iconSySortTree" viewBox="0 0 32 32">
   <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">

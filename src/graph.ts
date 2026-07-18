@@ -26,10 +26,6 @@ interface SimNode extends SimulationNodeDatum {
 type SimLink = SimulationLinkDatum<SimNode>;
 
 const MAX_NODES = 120;
-const OBSIDIAN_PURPLE = "#7c3aed";
-const OBSIDIAN_PURPLE_DARK = "#6d28d9";
-const OBSIDIAN_PURPLE_SOFT = "#a78bfa";
-const OBSIDIAN_PURPLE_LINE = "#c4b5fd";
 
 /** 同一画布重复绘制时先解绑旧监听，避免叠加。 */
 const cleanups = new WeakMap<HTMLCanvasElement, () => void>();
@@ -152,6 +148,8 @@ export function drawLocalGraph(
   const style = getComputedStyle(canvas);
   const foreground = style.getPropertyValue("--b3-theme-on-surface").trim() || "#5f6368";
   const muted = style.getPropertyValue("--b3-theme-on-surface-light").trim() || "#9aa0a6";
+  const strong = style.getPropertyValue("--b3-theme-on-background").trim() || "#46494d";
+  const edgeColor = style.getPropertyValue("--b3-border-color").trim() || "#d7d9dc";
 
   let scale = 1;
   let translateX = 0;
@@ -253,7 +251,7 @@ export function drawLocalGraph(
       if (!chosen || !chosenBox) continue;
       occupied.push(chosenBox);
       ctx.globalAlpha = related && !related.has(node.id) ? 0.15 : (important ? 0.98 : 0.78);
-      ctx.fillStyle = important ? OBSIDIAN_PURPLE : foreground;
+      ctx.fillStyle = important ? strong : foreground;
       ctx.textAlign = chosen.align;
       ctx.fillText(label, chosen.x, chosen.y);
     }
@@ -273,7 +271,7 @@ export function drawLocalGraph(
       const target = resolveLink(link.target);
       if (!source || !target) continue;
       const lit = !!hover && (source === hover || target === hover);
-      ctx.strokeStyle = lit ? OBSIDIAN_PURPLE : OBSIDIAN_PURPLE_LINE;
+      ctx.strokeStyle = lit ? foreground : edgeColor;
       ctx.globalAlpha = related ? (lit ? 0.62 : 0.07) : 0.34;
       ctx.beginPath();
       ctx.moveTo(source.x, source.y);
@@ -286,8 +284,8 @@ export function drawLocalGraph(
       ctx.globalAlpha = focused ? 1 : 0.13;
       ctx.beginPath();
       ctx.fillStyle = node === hover
-        ? OBSIDIAN_PURPLE_DARK
-        : node.current ? OBSIDIAN_PURPLE : OBSIDIAN_PURPLE_SOFT;
+        ? strong
+        : node.current ? foreground : muted;
       ctx.arc(node.x, node.y, node.r, 0, Math.PI * 2);
       ctx.fill();
     }

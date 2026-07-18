@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   moveIdToEnd,
+  selectionRevealSelector,
   shouldRefreshForWs,
   validateDocTitle
 } from "../src/helpers.ts";
@@ -10,6 +11,12 @@ test("plugin state saves do not trigger a document refresh", () => {
   assert.equal(shouldRefreshForWs("savePetalData"), false);
   assert.equal(shouldRefreshForWs("transactions"), true);
   assert.equal(shouldRefreshForWs(undefined), true);
+});
+
+test("background refresh never reveals the selected row", () => {
+  assert.equal(selectionRevealSelector(false, "selected-doc", "notebook"), null);
+  assert.equal(selectionRevealSelector(true, "selected-doc", "notebook"), '.zj-item[data-id="selected-doc"]');
+  assert.equal(selectionRevealSelector(true, undefined, "notebook"), '.zj-nbcell[data-nb-id="notebook"]');
 });
 
 test("document titles cannot become accidental paths", () => {

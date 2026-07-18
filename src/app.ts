@@ -7,7 +7,7 @@ import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_LABELS } from "./typ
 import { docIconHTML, escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
 import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { openSettingsDialog, pickMoveTarget, textPrompt } from "./dialogs";
-import { moveIdToEnd, validateDocTitle } from "./helpers";
+import { moveIdToEnd, selectionRevealSelector, validateDocTitle } from "./helpers";
 
 /** 一个文档列（或第二栏分区）的父级上下文 */
 interface ColumnCtx {
@@ -75,7 +75,8 @@ export class FinderApp {
     this.root.tabIndex = 0;
     this.root.addEventListener("keydown", this.onKeyDown);
     this.root.innerHTML = `<div class="zj-loading">加载中…</div>`;
-    void this.fullRefresh();
+    // 首次打开时把记住的笔记本/文档带入可视区；后续后台刷新不得干预用户滚动。
+    void this.fullRefresh(true);
   }
 
   destroy(): void {
@@ -128,7 +129,7 @@ export class FinderApp {
     return this.store.data.settings.rootMode === "finder";
   }
 
-  private async fullRefresh(): Promise<void> {
+  private async fullRefresh(revealSelection = false): Promise<void> {
     const seq = ++this.loadSeq;
     // 正在读取子文档时若发生全量刷新，让旧请求失效，避免旧结果覆盖新界面。
     this.selectionSeq += 1;
@@ -176,7 +177,7 @@ export class FinderApp {
       }
       this.chain = newChain.slice(0, newChildLists.length + 1);
       this.childLists = newChildLists;
-      this.render();
+      this.render(revealSelection);
     } catch (err) {
       if (seq !== this.loadSeq || this.destroyed) return;
       this.root.innerHTML = `<div class="zj-loading">加载失败：${escapeHTML((err as Error).message)}</div>`;
@@ -185,7 +186,7 @@ export class FinderApp {
 
   // ---------- 渲染 ----------
 
-  private render(): void {
+  private render(revealSelection = false): void {
     if (this.destroyed) return;
     const scrollTops = new Map<string, number>();
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
@@ -227,12 +228,15 @@ export class FinderApp {
     if ((this.chain.length || this.childLists.length) && columns.scrollWidth > columns.clientWidth + scrollLeft) {
       columns.scrollLeft = columns.scrollWidth;
     }
-    // 键盘导航时保证选中条目（或定位的笔记本）在栏内可见
-    const sel = this.chain[this.chain.length - 1];
-    if (sel) {
-      this.root.querySelector(`.zj-item[data-id="${sel.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    } else if (this.activeNotebook) {
-      this.root.querySelector(`.zj-nbcell[data-nb-id="${this.activeNotebook}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // 仅首次打开和方向键导航需要主动追随选中项。后台 ws 刷新必须尊重刚恢复的 scrollTop，
+    // 否则长列表滚离当前选中项后，会被这里的 scrollIntoView 强行拉回顶部。
+    const revealSelector = selectionRevealSelector(
+      revealSelection,
+      this.chain[this.chain.length - 1]?.id,
+      this.activeNotebook || undefined
+    );
+    if (revealSelector) {
+      this.root.querySelector(revealSelector)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
 
@@ -695,14 +699,14 @@ export class FinderApp {
         const cur = shown.findIndex((n) => n.id === this.activeNotebook);
         const idx = cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1);
         if (idx < 0 || idx >= shown.length) return;
-        this.locateNotebook(shown[idx].id);
+        this.locateNotebook(shown[idx].id, true);
         return;
       }
       if (e.key === "ArrowRight") {
         const nb = shown.find((n) => n.id === this.activeNotebook) || shown[0];
         const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
         const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
-        if (items.length) void this.selectItem(0, items[0]);
+        if (items.length) void this.selectItem(0, items[0], true);
       }
       return;
     }
@@ -714,24 +718,24 @@ export class FinderApp {
       const cur = list.findIndex((d) => d.id === this.chain[level].id);
       const idx = cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1);
       if (idx < 0 || idx >= list.length) return;
-      void this.selectItem(level, list[idx]);
+      void this.selectItem(level, list[idx], true);
       return;
     }
     if (e.key === "ArrowLeft") {
       if (this.chain.length > 1) {
-        void this.selectItem(this.chain.length - 2, this.chain[this.chain.length - 2]);
+        void this.selectItem(this.chain.length - 2, this.chain[this.chain.length - 2], true);
       } else if (this.chain.length === 1) {
         this.selectionSeq += 1;
         this.chain = [];
         this.childLists = [];
-        this.render();
+        this.render(true);
       }
       return;
     }
     // ArrowRight：进入子级（选中第一个子文档）
     const nextList = this.displayedColumn(this.chain.length);
     if (nextList.length) {
-      void this.selectItem(this.chain.length, nextList[0]);
+      void this.selectItem(this.chain.length, nextList[0], true);
     }
   };
 
@@ -761,27 +765,27 @@ export class FinderApp {
   // ---------- 交互 ----------
 
   /** 点击笔记本定位父级并收起更深层列；访达模式同时换载第二栏。 */
-  private locateNotebook(id: string): void {
+  private locateNotebook(id: string, revealSelection = false): void {
     this.selectionSeq += 1;
     this.activeNotebook = id;
     this.chain = [];
     this.childLists = [];
     this.store.setLastNotebook(id);
     if (this.finderMode()) {
-      void this.fullRefresh();
+      void this.fullRefresh(revealSelection);
     } else {
-      this.render();
+      this.render(revealSelection);
     }
   }
 
-  private async selectItem(level: number, item: DocItem): Promise<void> {
+  private async selectItem(level: number, item: DocItem, revealSelection = false): Promise<void> {
     const seq = ++this.selectionSeq;
     this.chain = [...this.chain.slice(0, level), item];
     this.childLists = this.childLists.slice(0, level);
     this.activeNotebook = item.box;
     this.store.setLastNotebook(item.box);
     // 先反馈选中状态，不让子文档接口的耗时拖慢点击响应。
-    this.render();
+    this.render(revealSelection);
     if (item.subFileCount > 0) {
       try {
         const children = await api.listDocs(item.box, item.path);
@@ -791,7 +795,7 @@ export class FinderApp {
         if (seq !== this.selectionSeq || this.destroyed) return;
         showMessage(`读取子文档失败：${(err as Error).message}`, 6000, "error");
       }
-      this.render();
+      this.render(revealSelection);
     }
   }
 

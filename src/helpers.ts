@@ -3,6 +3,21 @@ export function shouldRefreshForWs(cmd?: string): boolean {
   return cmd !== "savePetalData";
 }
 
+/**
+ * 只有显式请求（首次打开、方向键导航）才返回需要追随的元素。
+ * 后台刷新传 false，避免 scrollIntoView 覆盖刚恢复的长列表滚动位置。
+ */
+export function selectionRevealSelector(
+  requested: boolean,
+  selectedId?: string,
+  notebookId?: string
+): string | null {
+  if (!requested) return null;
+  if (selectedId) return `.zj-item[data-id="${selectedId}"]`;
+  if (notebookId) return `.zj-nbcell[data-nb-id="${notebookId}"]`;
+  return null;
+}
+
 /** 返回文档标题错误；null 表示可安全用于思源的人类可读路径。 */
 export function validateDocTitle(title: string): string | null {
   if (!title.trim()) return "文档标题不能为空";

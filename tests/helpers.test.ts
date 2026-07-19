@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   clampScrollablePreviewWidth,
+  defaultHeadingPaneWidth,
   headingSectionBounds,
   headingAncestorIds,
   headingTreeDepths,
@@ -17,6 +18,7 @@ import {
   shouldShowInlineChildren,
   shouldCreatePanel,
   shouldRefreshForWs,
+  transitionColumnMode,
   visibleDocumentLevel,
   validateDocTitle
 } from "../src/helpers.ts";
@@ -71,6 +73,21 @@ test("column modes migrate legacy settings and follow the visible focused level"
   assert.equal(visibleDocumentLevel(2, 2, "all"), 1);
 });
 
+test("switching browse modes preserves the current document depth", () => {
+  assert.deepEqual(transitionColumnMode("single", 5, 2), {
+    singleColumnInsideNotebook: true,
+    expandedColumnLevel: 2
+  });
+  assert.deepEqual(transitionColumnMode("all", 5, 0), {
+    singleColumnInsideNotebook: false,
+    expandedColumnLevel: 4
+  });
+  assert.deepEqual(transitionColumnMode("single", 0, 0), {
+    singleColumnInsideNotebook: false,
+    expandedColumnLevel: 0
+  });
+});
+
 test("splitter preserves the pair width and clamps both sides", () => {
   assert.deepEqual(resizePair(280, 720, 80, 140, 320), [360, 640]);
   assert.deepEqual(resizePair(280, 720, 999, 140, 320), [680, 320]);
@@ -92,6 +109,13 @@ test("scrolling layout preserves the preview and never creates blank navigation 
   assert.equal(clampScrollablePreviewWidth(1600, 1200, 500), 500);
   assert.equal(clampScrollablePreviewWidth(1600, 2200, 100), 420);
   assert.equal(clampScrollablePreviewWidth(1600, 2200, 1500), 1320);
+});
+
+test("heading pane keeps a restrained ratio and protects document width", () => {
+  assert.equal(defaultHeadingPaneWidth(520), 150);
+  assert.equal(defaultHeadingPaneWidth(800), 200);
+  assert.equal(defaultHeadingPaneWidth(1200), 264);
+  assert.equal(defaultHeadingPaneWidth(2000), 270);
 });
 
 test("heading preview ends at the next peer or ancestor heading", () => {

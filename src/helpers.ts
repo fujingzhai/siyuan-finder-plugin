@@ -48,6 +48,20 @@ export function moveIdToEnd(ids: string[], id: string): string[] {
 
 export type ColumnMode = "all" | "single";
 
+/** 切换浏览模式时保留当前文档链，只调整新模式需要的可见层级状态。 */
+export function transitionColumnMode(
+  nextMode: ColumnMode,
+  chainLength: number,
+  expandedColumnLevel: number
+): { singleColumnInsideNotebook: boolean; expandedColumnLevel: number } {
+  return {
+    singleColumnInsideNotebook: nextMode === "single" && chainLength > 0,
+    expandedColumnLevel: nextMode === "all"
+      ? Math.max(expandedColumnLevel, Math.max(0, chainLength - 1))
+      : expandedColumnLevel
+  };
+}
+
 /** 兼容旧设置：已经移除的双栏聚焦回落为更稳定的展开模式。 */
 export function normalizeColumnMode(value: unknown, _legacyLimit?: unknown): ColumnMode {
   if (value === "single") return value;
@@ -111,6 +125,17 @@ export function clampScrollablePreviewWidth(
   const noBlankMin = Math.min(maxPreview, Math.max(0, total - Math.max(0, navigationContentWidth)));
   const minPreview = Math.max(baseMin, noBlankMin);
   return Math.min(maxPreview, Math.max(minPreview, requestedWidth));
+}
+
+/**
+ * 标题树默认占预览上部约四分之一；预览越窄时越克制，始终给正文保留至少 340px。
+ */
+export function defaultHeadingPaneWidth(previewWidth: number): number {
+  const width = Math.max(0, previewWidth);
+  const ratio = width < 680 ? 0.29 : width < 960 ? 0.25 : 0.22;
+  const ideal = Math.floor(width * ratio);
+  const max = Math.max(150, Math.min(360, width - 340));
+  return Math.min(max, Math.max(150, Math.min(270, ideal)));
 }
 
 /** 标题控制范围：从自身开始，到下一个同级或更高层级标题之前结束。 */

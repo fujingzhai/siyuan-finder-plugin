@@ -9,6 +9,7 @@ import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { assignTagsDialog, editTagDialog, openSettingsDialog, pickMoveTarget, TAG_COLORS, textPrompt } from "./dialogs";
 import {
   clampScrollablePreviewWidth,
+  defaultHeadingPaneWidth,
   headingAncestorIds,
   headingSectionBounds,
   headingTreeDepths,
@@ -20,6 +21,7 @@ import {
   resizePair,
   selectionRevealSelector,
   shouldShowInlineChildren,
+  transitionColumnMode,
   validateDocTitle,
   visibleDocumentLevel
 } from "./helpers";
@@ -116,6 +118,7 @@ export class FinderApp {
   private previewPanel: HTMLElement | null = null;
   private previewMainEl: HTMLElement | null = null;
   private previewHeadingHost: HTMLElement | null = null;
+  private previewHeadingResizeObserver: ResizeObserver | null = null;
   private previewDocHost: HTMLElement | null = null;
   private previewInfoEl: HTMLElement | null = null;
   private previewInfoResizeObserver: ResizeObserver | null = null;
@@ -165,6 +168,8 @@ export class FinderApp {
     window.cancelAnimationFrame(this.previewInfoResizeFrame);
     this.previewInfoResizeObserver?.disconnect();
     this.previewInfoResizeObserver = null;
+    this.previewHeadingResizeObserver?.disconnect();
+    this.previewHeadingResizeObserver = null;
     this.previewScopeObserver?.disconnect();
     this.previewScopeObserver = null;
     window.cancelAnimationFrame(this.previewScopeFrame);
@@ -902,15 +907,27 @@ export class FinderApp {
   };
 
   private toggleSearch = (): void => {
-    this.searchOpen = !this.searchOpen;
-    if (!this.searchOpen) this.searchSeq += 1;
+    if (this.searchOpen) {
+      this.closeSearch();
+      return;
+    }
+    window.clearTimeout(this.searchTimer);
+    this.searchSeq += 1;
+    this.searchQuery = "";
+    this.searchResults = [];
+    this.searchLoading = false;
+    this.searchOpen = true;
     this.render();
   };
 
   private closeSearch(): void {
     if (!this.searchOpen) return;
+    window.clearTimeout(this.searchTimer);
     this.searchOpen = false;
     this.searchSeq += 1;
+    this.searchQuery = "";
+    this.searchResults = [];
+    this.searchLoading = false;
     this.render();
   }
 
@@ -1614,7 +1631,7 @@ export class FinderApp {
 
   private setPreviewHeadingWidth(width: number): void {
     if (!this.previewHeadingHost || !this.previewMainEl) return;
-    const max = Math.max(150, Math.min(360, this.previewMainEl.getBoundingClientRect().width - 320));
+    const max = Math.max(150, Math.min(360, this.previewMainEl.getBoundingClientRect().width - 340));
     const next = Math.min(max, Math.max(150, width));
     this.previewHeadingHost.style.width = `${Math.round(next)}px`;
     this.previewHeadingHost.style.flexBasis = `${Math.round(next)}px`;
@@ -1633,7 +1650,10 @@ export class FinderApp {
     this.previewHeadingHost.appendChild(this.buildHeadingColumn(doc, headings));
     window.requestAnimationFrame(() => {
       if (!this.previewHeadingHost?.isConnected) return;
-      this.setPreviewHeadingWidth(this.store.columnWidth(this.headingWidthKey()) || 210);
+      const previewWidth = this.previewMainEl?.getBoundingClientRect().width || 0;
+      this.setPreviewHeadingWidth(
+        this.store.columnWidth(this.headingWidthKey()) || defaultHeadingPaneWidth(previewWidth)
+      );
     });
   }
 
@@ -1914,11 +1934,13 @@ export class FinderApp {
       const previousHeadings = this.store.data.settings.showHeadings;
       this.store.updateSettings(patch);
       if (this.columnMode() !== previousMode) {
-        this.singleColumnInsideNotebook = false;
-        this.chain = [];
-        this.childLists = [];
-        this.expandedColumnLevel = 0;
-        this.resetPreview();
+        const transition = transitionColumnMode(
+          this.columnMode(),
+          this.chain.length,
+          this.expandedColumnLevel
+        );
+        this.singleColumnInsideNotebook = transition.singleColumnInsideNotebook;
+        this.expandedColumnLevel = transition.expandedColumnLevel;
       }
       if (!this.store.data.settings.showHeadings) this.selectedHeadingId = null;
       if (this.store.data.settings.showHeadings !== previousHeadings) this.headingLists.clear();
@@ -2380,6 +2402,13 @@ export class FinderApp {
     this.previewHeadingHost = panel.querySelector(".zj-preview-heading-host") as HTMLElement;
     this.previewDocHost = panel.querySelector(".zj-preview-doc") as HTMLElement;
     this.previewInfoEl = panel.querySelector(".zj-preview-info") as HTMLElement;
+    this.previewHeadingResizeObserver = new ResizeObserver(() => {
+      if (!this.previewMainEl?.classList.contains("zj-preview-main--with-headings")) return;
+      if (this.root.classList.contains("zj--resizing")) return;
+      if (this.store.columnWidth(this.headingWidthKey())) return;
+      this.setPreviewHeadingWidth(defaultHeadingPaneWidth(this.previewMainEl.getBoundingClientRect().width));
+    });
+    this.previewHeadingResizeObserver.observe(this.previewMainEl);
     const headingResizer = panel.querySelector<HTMLElement>(".zj-preview-heading-resizer")!;
     headingResizer.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || !this.previewMainEl?.classList.contains("zj-preview-main--with-headings")) return;
@@ -2410,7 +2439,7 @@ export class FinderApp {
       event.stopPropagation();
       this.resizeCleanup?.();
       this.store.clearColumnWidth(this.headingWidthKey());
-      this.setPreviewHeadingWidth(210);
+      this.setPreviewHeadingWidth(defaultHeadingPaneWidth(this.previewMainEl!.getBoundingClientRect().width));
     });
     return panel;
   }

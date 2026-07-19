@@ -309,12 +309,6 @@ export function openSettingsDialog(
   onClose?: () => void
 ): void {
   const showAll = settings.notebooks.length === 0;
-  const columnModeOptions = [
-    ["all", "展开模式"],
-    ["single", "聚焦模式"]
-  ].map(([value, label]) =>
-    `<option value="${value}" ${settings.columnMode === value ? "selected" : ""}>${label}</option>`
-  ).join("");
   const rows = notebooks.map((nb) => `
     <label class="fn__flex b3-label zj-settings-row">
       <input type="checkbox" class="b3-switch fn__flex-center" data-id="${nb.id}"
@@ -342,41 +336,44 @@ export function openSettingsDialog(
                 <small>每次启动思源时自动打开一次；本次使用中手动关闭后不会再次打开。</small>
               </span>
             </label>
-            <div class="zj-settings-caption">展开模式的常驻栏位</div>
-            <div class="zj-settings-modes">
-              <label class="b3-label zj-settings-mode">
-                <input type="radio" name="zj-root-mode" value="finder"
-                  ${settings.rootMode === "finder" ? "checked" : ""}>
+            <div class="zj-settings-caption">浏览模式</div>
+            <div class="zj-settings-browse-modes">
+              <label class="b3-label zj-settings-mode zj-settings-browse-mode">
+                <input type="radio" name="zj-column-mode" value="all"
+                  ${settings.columnMode === "all" ? "checked" : ""}>
                 <span>
-                  <strong>仅笔记本常驻</strong>
-                  <small>展开时保留笔记本栏，文档继续逐层向右展开。</small>
+                  <strong>展开模式</strong>
+                  <small>保留层级上下文，文档逐层向右展开。</small>
                 </span>
               </label>
-              <label class="b3-label zj-settings-mode">
-                <input type="radio" name="zj-root-mode" value="persistentRoots"
-                  ${settings.rootMode !== "finder" ? "checked" : ""}>
+              <label class="b3-label zj-settings-mode zj-settings-browse-mode">
+                <input type="radio" name="zj-column-mode" value="single"
+                  ${settings.columnMode === "single" ? "checked" : ""}>
                 <span>
-                  <strong>笔记本与一级笔记常驻</strong>
-                  <small>展开时让笔记本与一级笔记共同常驻。</small>
+                  <strong>聚焦模式</strong>
+                  <small>只保留当前文档所在的一栏。</small>
                 </span>
               </label>
             </div>
-            <div class="zj-settings-caption">浏览方式</div>
-            <label class="b3-label zj-settings-option zj-settings-select-row">
-              <span>
-                <strong>栏位显示</strong>
-                <small>展开模式保留层级上下文；聚焦模式只保留当前一栏。</small>
-              </span>
-              <select class="b3-select" data-role="column-mode">${columnModeOptions}</select>
-            </label>
-            <label class="b3-label zj-settings-option">
-              <input type="checkbox" class="b3-switch fn__flex-center" data-role="fit-all-columns"
-                ${settings.fitAllColumns ? "checked" : ""}>
-              <span>
-                <strong>整面板显示全部栏位</strong>
-                <small>关闭后导航栏保持宽度、可横向滚动，预览始终固定在右侧。</small>
-              </span>
-            </label>
+            <div class="zj-settings-expand-options" data-role="expand-options" ${settings.columnMode === "single" ? "hidden" : ""}>
+              <div class="zj-settings-subcaption">展开模式设置</div>
+              <label class="b3-label zj-settings-option">
+                <input type="checkbox" class="b3-switch fn__flex-center" data-role="persistent-roots"
+                  ${settings.rootMode === "persistentRoots" ? "checked" : ""}>
+                <span>
+                  <strong>笔记本与一级笔记常驻</strong>
+                  <small>关闭时仅常驻笔记本，文档继续逐层展开。</small>
+                </span>
+              </label>
+              <label class="b3-label zj-settings-option">
+                <input type="checkbox" class="b3-switch fn__flex-center" data-role="fit-all-columns"
+                  ${settings.fitAllColumns ? "checked" : ""}>
+                <span>
+                  <strong>整面板显示全部栏位</strong>
+                  <small>关闭后导航栏保持宽度、可横向滚动，预览始终固定在右侧。</small>
+                </span>
+              </label>
+            </div>
             <label class="b3-label zj-settings-option">
               <input type="checkbox" class="b3-switch fn__flex-center" data-role="show-headings"
                 ${settings.showHeadings ? "checked" : ""}>
@@ -399,18 +396,25 @@ export function openSettingsDialog(
       </div>`
   });
 
+  const expandOptions = dialog.element.querySelector<HTMLElement>("[data-role=expand-options]")!;
+  dialog.element.querySelectorAll<HTMLInputElement>("input[name=zj-column-mode]").forEach((radio) => {
+    radio.addEventListener("change", () => {
+      expandOptions.hidden = dialog.element.querySelector<HTMLInputElement>("input[name=zj-column-mode]:checked")?.value === "single";
+    });
+  });
+
   const [cancelBtn, okBtn] = Array.from(dialog.element.querySelectorAll(".b3-dialog__action .b3-button"));
   cancelBtn.addEventListener("click", () => dialog.destroy());
   okBtn.addEventListener("click", () => {
     const checked = Array.from(
       dialog.element.querySelectorAll<HTMLInputElement>("input[data-id]:checked")
     ).map((el) => el.dataset.id!);
-    const rootMode = dialog.element.querySelector<HTMLInputElement>("input[name=zj-root-mode]:checked")?.value;
+    const persistentRoots = dialog.element.querySelector<HTMLInputElement>("input[data-role=persistent-roots]")?.checked ?? false;
     const autoOpen = dialog.element.querySelector<HTMLInputElement>("input[data-role=auto-open]")?.checked ?? true;
     const showHeadings = dialog.element.querySelector<HTMLInputElement>("input[data-role=show-headings]")?.checked ?? false;
     const fitAllColumns = dialog.element.querySelector<HTMLInputElement>("input[data-role=fit-all-columns]")?.checked ?? true;
     const columnMode = (
-      dialog.element.querySelector<HTMLSelectElement>("select[data-role=column-mode]")?.value || "all"
+      dialog.element.querySelector<HTMLInputElement>("input[name=zj-column-mode]:checked")?.value || "all"
     ) as Settings["columnMode"];
     onSave({
       // 全选视为“显示全部”，这样以后新建的笔记本会自动出现
@@ -418,7 +422,7 @@ export function openSettingsDialog(
       autoOpen,
       showHeadings,
       fitAllColumns,
-      rootMode: rootMode === "finder" ? "finder" : "persistentRoots",
+      rootMode: persistentRoots ? "persistentRoots" : "finder",
       columnMode
     });
     dialog.destroy();

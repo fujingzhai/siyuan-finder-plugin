@@ -8,6 +8,7 @@ import {
   isEdgeJumpShortcut,
   isSettingsShortcut,
   isSearchShortcut,
+  nativeDocumentTagsFromIAL,
   moveIdToEnd,
   nextExpandedColumnLevel,
   normalizeColumnMode,
@@ -19,6 +20,14 @@ import {
   visibleDocumentLevel,
   validateDocTitle
 } from "../src/helpers.ts";
+
+test("nativeDocumentTagsFromIAL only reads and deduplicates document-root tags", () => {
+  assert.deepEqual(
+    nativeDocumentTagsFromIAL('{: id="doc" tags="经学, 汉学,经学" custom-x="#正文标签#"}'),
+    ["经学", "汉学"]
+  );
+  assert.deepEqual(nativeDocumentTagsFromIAL('{: id="doc" custom-x="#正文标签#"}'), []);
+});
 
 test("plugin state saves do not trigger a document refresh", () => {
   assert.equal(shouldRefreshForWs("savePetalData"), false);

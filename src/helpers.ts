@@ -32,6 +32,15 @@ export function validateDocTitle(title: string): string | null {
   return null;
 }
 
+/**
+ * 只解析文档根块 IAL 的原生 tags 属性。
+ * 正文里的行级 #标签# 不在文档根块 IAL 中，因此不会被误收进访达标签栏。
+ */
+export function nativeDocumentTagsFromIAL(ial = ""): string[] {
+  const value = ial.match(/\btags="([^"]*)"/)?.[1] || "";
+  return [...new Set(value.split(",").map((tag) => tag.trim()).filter(Boolean))];
+}
+
 /** 将一个 id 移到当前显示顺序末尾。 */
 export function moveIdToEnd(ids: string[], id: string): string[] {
   return [...ids.filter((value) => value !== id), id];

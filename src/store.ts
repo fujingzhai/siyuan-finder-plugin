@@ -20,8 +20,7 @@ const DEFAULT_DATA: StoreData = {
     showHeadings: false
   },
   sortPrefs: {},
-  tags: [],
-  docTags: {},
+  tagColors: {},
   state: { columnWidths: {} }
 };
 
@@ -41,16 +40,20 @@ export class Store {
     await this.migrateFromLegacy();
   }
 
-  private apply(raw: Partial<StoreData>): void {
+  private apply(raw: Partial<StoreData> & { tags?: FinderTag[]; docTags?: Record<string, string[]> }): void {
     const rawSettings = (raw.settings || {}) as Partial<Settings> & { columnLimit?: unknown };
     const settings = { ...DEFAULT_DATA.settings, ...rawSettings };
     settings.columnMode = normalizeColumnMode(rawSettings.columnMode, rawSettings.columnLimit);
     delete (settings as Partial<Settings> & { columnLimit?: unknown }).columnLimit;
+    const legacyColors = Object.fromEntries(
+      (Array.isArray(raw.tags) ? raw.tags : [])
+        .filter((tag) => tag?.name && tag?.color)
+        .map((tag) => [tag.name, tag.color])
+    );
     this.data = {
       settings,
       sortPrefs: raw.sortPrefs || {},
-      tags: Array.isArray(raw.tags) ? raw.tags : [],
-      docTags: raw.docTags && typeof raw.docTags === "object" ? raw.docTags : {},
+      tagColors: raw.tagColors && typeof raw.tagColors === "object" ? raw.tagColors : legacyColors,
       state: {
         ...(raw.state || {}),
         columnWidths: raw.state?.columnWidths || {}
@@ -150,61 +153,18 @@ export class Store {
     this.save();
   }
 
-  tags(): FinderTag[] {
-    return [...this.data.tags].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, "zh"));
+  tagColor(name: string): string | undefined {
+    return this.data.tagColors[name];
   }
 
-  createTag(name: string, color: string): FinderTag {
-    const tag: FinderTag = {
-      id: `tag-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      name: name.trim(),
-      color,
-      sort: this.data.tags.length
-    };
-    this.data.tags.push(tag);
-    this.save();
-    return tag;
-  }
-
-  updateTag(id: string, patch: Pick<FinderTag, "name" | "color">): void {
-    const tag = this.data.tags.find((item) => item.id === id);
-    if (!tag) return;
-    tag.name = patch.name.trim();
-    tag.color = patch.color;
+  setTagColor(name: string, color: string): void {
+    this.data.tagColors[name] = color;
     this.save();
   }
 
-  removeTag(id: string): void {
-    this.data.tags = this.data.tags.filter((tag) => tag.id !== id);
-    for (const [docId, tagIds] of Object.entries(this.data.docTags)) {
-      const next = tagIds.filter((tagId) => tagId !== id);
-      if (next.length) this.data.docTags[docId] = next;
-      else delete this.data.docTags[docId];
-    }
-    this.save();
-  }
-
-  documentTagIds(docId: string): string[] {
-    return [...(this.data.docTags[docId] || [])];
-  }
-
-  setDocumentTags(docId: string, tagIds: string[]): void {
-    const valid = new Set(this.data.tags.map((tag) => tag.id));
-    const next = [...new Set(tagIds)].filter((id) => valid.has(id));
-    if (next.length) this.data.docTags[docId] = next;
-    else delete this.data.docTags[docId];
-    this.save();
-  }
-
-  documentIdsForTag(tagId: string): string[] {
-    return Object.entries(this.data.docTags)
-      .filter(([, tagIds]) => tagIds.includes(tagId))
-      .map(([docId]) => docId);
-  }
-
-  forgetDocument(docId: string): void {
-    if (!(docId in this.data.docTags)) return;
-    delete this.data.docTags[docId];
+  removeTagColor(name: string): void {
+    if (!(name in this.data.tagColors)) return;
+    delete this.data.tagColors[name];
     this.save();
   }
 }

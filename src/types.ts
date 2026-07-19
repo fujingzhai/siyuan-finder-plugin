@@ -20,6 +20,8 @@ export interface DocItem {
   subFileCount: number;
   /** 在思源文档树原生顺序中的下标 */
   nativeIndex: number;
+  /** 文档根块的原生 tags 属性；不包含正文中的 #标签#。 */
+  tags: string[];
 }
 
 /** 文档正文中的标题块；多级标题始终在同一栏以缩进树呈现。 */
@@ -29,7 +31,7 @@ export interface HeadingItem {
   level: number;
 }
 
-/** 访达插件自己的文档标签；不向思源正文写入 #标签#。 */
+/** 思源原生文档标签及访达为它补充的显示颜色。 */
 export interface FinderTag {
   id: string;
   name: string;
@@ -64,7 +66,7 @@ export interface Settings {
   columnMode: "all" | "single";
   /** 展开模式是否把全部导航栏与预览压入面板；关闭时导航区横向滚动。 */
   fitAllColumns: boolean;
-  /** 将当前文档的标题大纲作为额外一栏；默认关闭。 */
+  /** 在预览正文左侧显示当前文档的标题大纲；默认关闭。 */
   showHeadings: boolean;
 }
 
@@ -72,10 +74,8 @@ export interface StoreData {
   settings: Settings;
   /** key = 笔记本 id（第一层）、父文档 id（更深层）或 NOTEBOOKS_KEY（笔记本栏） */
   sortPrefs: Record<string, SortPref>;
-  /** 插件专属标签定义。 */
-  tags: FinderTag[];
-  /** 文档 ID → 标签 ID；文档移动、改名后仍保持关联。 */
-  docTags: Record<string, string[]>;
+  /** 思源原生标签没有颜色；这里只保存访达补充的“标签名 → 颜色”。 */
+  tagColors: Record<string, string>;
   /** 面板运行状态（上次定位的笔记本等） */
   state: {
     lastNotebook?: string;

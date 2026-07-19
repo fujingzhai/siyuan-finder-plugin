@@ -113,7 +113,10 @@ export function editTagDialog(
   });
 }
 
-/** 给一篇文档勾选一个或多个插件标签。 */
+/**
+ * 给文档选择已有的原生文档标签。
+ * 交互采用访达式“标签行 + 勾号”，避免把多选误画成系统开关。
+ */
 export function assignTagsDialog(
   docTitle: string,
   tags: FinderTag[],
@@ -133,11 +136,11 @@ export function assignTagsDialog(
       content: `
         <div class="b3-dialog__content zj-tag-assign-list">
           ${tags.map((tag) => `
-            <label class="b3-label zj-tag-assign-row">
-              <input type="checkbox" class="b3-switch fn__flex-center" data-tag-id="${tag.id}" ${selected.has(tag.id) ? "checked" : ""}>
+            <button type="button" class="zj-tag-assign-row${selected.has(tag.id) ? " zj-tag-assign-row--selected" : ""}" data-tag-id="${escapeHTML(tag.id)}" aria-pressed="${selected.has(tag.id)}">
               <span class="zj-tag-dot" style="--zj-tag-color:${tag.color}"></span>
-              <span>${escapeHTML(tag.name)}</span>
-            </label>`).join("") || `<div class="zj-picker-loading">尚未建立标签</div>`}
+              <span class="zj-tag-assign-name">${escapeHTML(tag.name)}</span>
+              <span class="zj-tag-check" aria-hidden="true">✓</span>
+            </button>`).join("") || `<div class="zj-picker-loading">还没有文档标签，可从右键菜单新建</div>`}
         </div>
         <div class="b3-dialog__action">
           <button class="b3-button b3-button--cancel">取消</button>
@@ -147,11 +150,19 @@ export function assignTagsDialog(
       destroyCallback: () => done(null)
     });
     const [cancel, ok] = Array.from(dialog.element.querySelectorAll<HTMLButtonElement>(".b3-dialog__action .b3-button"));
+    dialog.element.querySelectorAll<HTMLButtonElement>("[data-tag-id]").forEach((row) => {
+      row.addEventListener("click", () => {
+        const id = row.dataset.tagId!;
+        if (selected.has(id)) selected.delete(id);
+        else selected.add(id);
+        const on = selected.has(id);
+        row.classList.toggle("zj-tag-assign-row--selected", on);
+        row.setAttribute("aria-pressed", String(on));
+      });
+    });
     cancel.addEventListener("click", () => dialog.destroy());
     ok.addEventListener("click", () => {
-      const ids = Array.from(dialog.element.querySelectorAll<HTMLInputElement>("[data-tag-id]:checked"))
-        .map((input) => input.dataset.tagId!);
-      done(ids);
+      done([...selected]);
       dialog.destroy();
     });
   });
@@ -371,7 +382,7 @@ export function openSettingsDialog(
                 ${settings.showHeadings ? "checked" : ""}>
               <span>
                 <strong>标题大纲栏</strong>
-                <small>在文档栏之后显示正文标题；选择标题时只预览该标题范围。默认关闭。</small>
+                <small>在预览正文左侧显示标题结构；选择标题时只预览该标题范围。默认关闭。</small>
               </span>
             </label>
           </section>

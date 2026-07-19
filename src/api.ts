@@ -1,5 +1,6 @@
 import { App, fetchPost, openTab } from "siyuan";
 import type { DocItem, HeadingItem, NotebookInfo } from "./types";
+import { nativeDocumentTagsFromIAL } from "./helpers";
 
 function kernel<T>(url: string, data: Record<string, unknown>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -63,7 +64,8 @@ function rowsToDocs(rows: RawDocRow[]): DocItem[] {
     ctime: parseSiYuanTime(row.created),
     mtime: parseSiYuanTime(row.updated),
     subFileCount: Number(row.subFileCount) || 0,
-    nativeIndex: index
+    nativeIndex: index,
+    tags: nativeDocumentTagsFromIAL(row.ial)
   }));
 }
 
@@ -75,7 +77,7 @@ function docSelect(where: string, order: string, limit: number): string {
       AND (length(c.path) - length(replace(c.path, '/', ''))) =
           (length(b.path) - length(replace(b.path, '/', ''))) + 1
     ) AS subFileCount
-    FROM blocks b WHERE b.type = 'd' AND ${where} ${order} LIMIT ${Math.max(1, Math.min(300, limit))}`;
+    FROM blocks b WHERE b.type = 'd' AND ${where} ${order} LIMIT ${Math.max(1, Math.min(5000, limit))}`;
 }
 
 /** 列出笔记本根（path="/"）或某文档（path=其 .sy 路径）下的直接子文档，顺序为思源文档树原生顺序。 */
@@ -93,7 +95,8 @@ export async function listDocs(notebook: string, path: string): Promise<DocItem[
     ctime: f.ctime,
     mtime: f.mtime,
     subFileCount: f.subFileCount,
-    nativeIndex: i
+    nativeIndex: i,
+    tags: []
   }));
 }
 
@@ -133,6 +136,25 @@ export async function getDocTrail(doc: DocItem): Promise<DocItem[]> {
     .filter((id) => /^[0-9]{14}-[a-z0-9]{7}$/.test(id));
   if (!ids.includes(doc.id)) ids.push(doc.id);
   return getDocsByIds(ids);
+}
+
+/** 显示笔记本内所有具有原生文档标签的文档；只查文档根块，不会混入正文标签。 */
+export async function listTaggedDocs(notebooks: string[]): Promise<DocItem[]> {
+  if (!notebooks.length) return [];
+  const rows = await kernel<RawDocRow[]>("/api/query/sql", {
+    stmt: docSelect(
+      `b.box IN (${notebooks.map(sqlText).join(", ")}) AND b.ial LIKE '% tags="%'`,
+      "ORDER BY b.updated DESC",
+      5000
+    )
+  });
+  return rowsToDocs(rows || []).filter((doc) => doc.tags.length > 0);
+}
+
+/** 写入思源原生文档标签（文档根块 tags 属性），不修改正文标签。 */
+export async function setDocumentTags(id: string, tags: string[]): Promise<void> {
+  const normalized = [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))];
+  await kernel("/api/attr/setBlockAttrs", { id, attrs: { tags: normalized.join(",") } });
 }
 
 /** 一次查询全部笔记本的一级文档数量，避免访达模式为了显示计数而加载每个根列表。 */

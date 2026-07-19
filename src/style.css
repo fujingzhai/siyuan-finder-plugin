@@ -242,7 +242,7 @@
   white-space: nowrap;
 }
 
-/* ===== 插件专属文档标签 ===== */
+/* ===== 思源原生文档标签的访达式呈现 ===== */
 .zj-tag-col {
   width: 190px;
   background: color-mix(in srgb, var(--b3-theme-surface) 22%, var(--b3-theme-background));
@@ -346,13 +346,48 @@
 .zj-tag-assign-list {
   max-height: 50vh;
   overflow-y: auto;
+  display: grid;
+  gap: 2px;
 }
 
 .zj-tag-assign-row {
+  appearance: none;
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 7px 4px !important;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--b3-border-radius);
+  background: transparent;
+  color: var(--b3-theme-on-background);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.zj-tag-assign-row:hover {
+  background: var(--b3-list-hover);
+}
+
+.zj-tag-assign-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zj-tag-check {
+  width: 18px;
+  color: var(--b3-theme-primary);
+  font-weight: 600;
+  text-align: center;
+  opacity: 0;
+}
+
+.zj-tag-assign-row--selected .zj-tag-check {
+  opacity: 1;
 }
 
 @keyframes zj-rotate {
@@ -472,6 +507,27 @@
   border-right: 1px solid var(--b3-border-color);
   min-height: 0;
   overflow: hidden;
+}
+
+/* 未启用标题树时，仅笔记本栏使用克制灰度；启用后，文档导航也用更浅的层次灰。 */
+.zj-col.zj-notebook-col {
+  background: color-mix(in srgb, var(--b3-theme-surface) 46%, var(--b3-theme-background));
+}
+
+.zj--headings-enabled .zj-col:not(.zj-notebook-col):not(.zj-tag-col) {
+  background: color-mix(in srgb, var(--b3-theme-surface) 24%, var(--b3-theme-background));
+}
+
+.zj-root-grid {
+  background: linear-gradient(to right,
+    color-mix(in srgb, var(--b3-theme-surface) 46%, var(--b3-theme-background)) 0 var(--zj-notebook-width),
+    var(--b3-theme-background) var(--zj-notebook-width) 100%);
+}
+
+.zj--headings-enabled .zj-root-grid {
+  background: linear-gradient(to right,
+    color-mix(in srgb, var(--b3-theme-surface) 46%, var(--b3-theme-background)) 0 var(--zj-notebook-width),
+    color-mix(in srgb, var(--b3-theme-surface) 24%, var(--b3-theme-background)) var(--zj-notebook-width) 100%);
 }
 
 /* 仅笔记本常驻的访达模式：第一栏窄、当前笔记本的一级笔记作为普通第二栏。 */
@@ -661,11 +717,11 @@
 }
 
 .zj-item--selected {
-  background: var(--b3-list-hover);
+  background: transparent;
 }
 
 .zj-item--active {
-  background: var(--b3-theme-primary-lightest);
+  background: color-mix(in srgb, var(--b3-theme-primary-lightest) 72%, transparent);
   color: var(--b3-theme-primary);
 }
 
@@ -675,13 +731,31 @@
 
 /* 聚焦模式：当前文档留在同级列表中，子文档在其下作一层树状展开。 */
 .zj-focus-children {
-  margin: 0 4px 2px 19px;
-  padding-left: 6px;
-  border-left: 1px solid var(--b3-border-color);
+  margin: 0 4px 4px 22px;
+  padding: 1px 0 1px 8px;
+  border-left: 1px solid color-mix(in srgb, var(--b3-theme-on-surface-light) 28%, transparent);
 }
 
 .zj-item--tree-child {
-  padding-left: calc(8px + var(--zj-tree-depth, 1) * 4px);
+  padding-left: calc(6px + var(--zj-tree-depth, 1) * 3px);
+}
+
+.zj-root-doc--tree-child {
+  margin-left: 28px;
+  position: relative;
+}
+
+.zj-root-doc--tree-child::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: -8px;
+  width: 10px;
+  height: 22px;
+  border-left: 1px solid color-mix(in srgb, var(--b3-theme-on-surface-light) 28%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--b3-theme-on-surface-light) 28%, transparent);
+  border-bottom-left-radius: 5px;
+  pointer-events: none;
 }
 
 /* 图标可点击更换：悬停样式与思源文档树一致（--b3-list-icon-hover），并轻微放大 */
@@ -752,35 +826,18 @@
   fill: currentColor;
 }
 
-/* ===== 文档标题大纲栏（可选） ===== */
-.zj-heading-col {
-  width: 232px;
-  background: color-mix(in srgb, var(--b3-theme-surface) 38%, var(--b3-theme-background));
-  border-left: 1px solid color-mix(in srgb, var(--b3-theme-primary) 18%, var(--b3-border-color));
-}
-
-.zj-heading-header {
+/* ===== 预览内部的文档标题树（可选） ===== */
+.zj-heading-panel {
+  width: 100%;
+  height: 100%;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 29px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--b3-border-color);
-  color: var(--b3-theme-on-surface-light);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  flex-shrink: 0;
-}
-
-.zj-heading-header svg {
-  width: 13px;
-  height: 13px;
-  fill: currentColor;
+  flex-direction: column;
+  min-height: 0;
+  background: color-mix(in srgb, var(--b3-theme-surface) 24%, var(--b3-theme-background));
 }
 
 .zj-heading-list {
-  padding: 5px 5px 8px;
+  padding: 7px 5px 10px;
 }
 
 .zj-heading-item {
@@ -788,7 +845,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 28px;
+  min-height: 27px;
   padding: 2px 6px 2px calc(5px + var(--zj-heading-indent, 0) * 15px);
   border-radius: var(--b3-border-radius);
   color: var(--b3-theme-on-surface);
@@ -797,15 +854,29 @@
   user-select: none;
 }
 
-.zj-heading-item--nested::before {
+.zj-heading-guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.zj-heading-guide {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  left: calc(10px + var(--zj-guide) * 15px);
+  width: 1px;
+  background: color-mix(in srgb, var(--b3-theme-on-surface-light) 23%, transparent);
+}
+
+.zj-heading-guide--last::after {
   content: "";
   position: absolute;
-  top: -4px;
-  bottom: -4px;
-  left: calc(10px + (var(--zj-heading-indent, 1) - 1) * 15px);
-  width: 1px;
-  background: color-mix(in srgb, var(--b3-border-color) 78%, transparent);
-  pointer-events: none;
+  top: 50%;
+  left: 0;
+  width: 8px;
+  height: 1px;
+  background: inherit;
 }
 
 .zj-heading-item--parent .zj-heading-title {
@@ -817,7 +888,7 @@
 }
 
 .zj-heading-item--active {
-  background: var(--b3-theme-primary-lightest);
+  background: color-mix(in srgb, var(--b3-theme-primary-lightest) 72%, transparent);
   color: var(--b3-theme-primary);
 }
 
@@ -904,9 +975,63 @@
   background: var(--b3-theme-background);
 }
 
-.zj-preview-doc {
-  /* 正文吞掉信息区实际内容之外的全部空间，让分割线随信息量上下移动。 */
+.zj--headings-enabled .zj-preview {
+  min-width: 520px;
+}
+
+.zj-preview-main {
   flex: 1 1 auto;
+  min-height: 180px;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.zj-preview-heading-host,
+.zj-preview-heading-resizer {
+  display: none;
+}
+
+.zj-preview-main--with-headings .zj-preview-heading-host {
+  display: flex;
+  flex: 0 0 210px;
+  width: 210px;
+  min-width: 150px;
+  max-width: 360px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.zj-preview-main--with-headings .zj-preview-heading-resizer {
+  display: block;
+  position: relative;
+  z-index: 8;
+  flex: 0 0 5px;
+  width: 5px;
+  margin: 0 -3px 0 -2px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.zj-preview-main--with-headings .zj-preview-heading-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--b3-border-color);
+  transition: background-color 0.12s ease;
+}
+
+.zj-preview-main--with-headings .zj-preview-heading-resizer:hover::after,
+.zj--resizing .zj-preview-heading-resizer::after {
+  background: color-mix(in srgb, var(--b3-theme-primary) 58%, var(--b3-border-color));
+}
+
+.zj-preview-doc {
+  /* 正文吞掉标题树之外的横向空间，以及信息区实际内容之外的全部纵向空间。 */
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 180px;
   position: relative;
   overflow: hidden;
@@ -1042,6 +1167,37 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
+}
+
+.zj-meta-row--tags {
+  align-items: flex-start;
+  padding-top: 4px;
+}
+
+.zj-info-tags {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+}
+
+.zj-info-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--b3-theme-on-surface);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.zj-info-tag .zj-tag-dot {
+  width: 7px;
+  height: 7px;
+  flex-basis: 7px;
 }
 
 /* 当前文档关系图 */

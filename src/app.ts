@@ -14,8 +14,10 @@ import {
   headingSectionBounds,
   headingTreeDepths,
   isEdgeJumpShortcut,
+  isInfoShortcut,
   isSearchShortcut,
   isSettingsShortcut,
+  isTagShortcut,
   moveIdToEnd,
   nextExpandedColumnLevel,
   resizePair,
@@ -45,6 +47,12 @@ type DragPayload =
 
 const SORT_ORDER: SortBy[] = [
   "doctree", "nameAsc", "nameDesc", "updatedDesc", "updatedAsc", "createdDesc", "createdAsc", "custom"
+];
+
+const TAGS_KEY = "__document_tags__";
+const TAG_SORTS: SortBy[] = ["nameAsc", "nameDesc"];
+const TAG_DOC_SORTS: SortBy[] = [
+  "nameAsc", "nameDesc", "updatedDesc", "updatedAsc", "createdDesc", "createdAsc"
 ];
 
 const ROOT_GRID_SCROLL_KEY = "__root_grid__";
@@ -121,14 +129,18 @@ export class FinderApp {
   private previewHeadingResizeObserver: ResizeObserver | null = null;
   private previewDocHost: HTMLElement | null = null;
   private previewInfoEl: HTMLElement | null = null;
+  private previewInfoToggle: HTMLButtonElement | null = null;
   private previewInfoResizeObserver: ResizeObserver | null = null;
   private previewInfoResizeFrame = 0;
+  private previewInfoAnimationTimer = 0;
   private previewDocId: string | null = null;
   private previewDocMtime = 0;
   private previewHeadingId: string | null = null;
   private previewScopeObserver: MutationObserver | null = null;
   private previewScopeFrame = 0;
   private resizeCleanup: (() => void) | null = null;
+  /** 分栏拖拽期间冻结布局并延后 ws 软刷新，避免节点被替换后宽度弹回。 */
+  private widthResizing = false;
 
   constructor(root: HTMLElement, opts: { app: App; store: Store }) {
     this.root = root;
@@ -166,6 +178,7 @@ export class FinderApp {
     this.searchSeq += 1;
     this.tagLoadSeq += 1;
     window.cancelAnimationFrame(this.previewInfoResizeFrame);
+    window.clearTimeout(this.previewInfoAnimationTimer);
     this.previewInfoResizeObserver?.disconnect();
     this.previewInfoResizeObserver = null;
     this.previewHeadingResizeObserver?.disconnect();
@@ -175,6 +188,7 @@ export class FinderApp {
     window.cancelAnimationFrame(this.previewScopeFrame);
     this.resizeCleanup?.();
     this.resizeCleanup = null;
+    this.widthResizing = false;
     this.destroyGraph();
     this.destroyProtyle();
     this.root.innerHTML = "";
@@ -183,7 +197,7 @@ export class FinderApp {
   /** 外部（ws 事件）触发的软刷新：保留选中链与滚动位置。 */
   refreshSoft(): void {
     if (this.destroyed || this.dragging) return;
-    if (this.inlineRenaming || this.previewEditorFocused()) {
+    if (this.inlineRenaming || this.widthResizing || this.previewEditorFocused()) {
       this.softRefreshPending = true;
       return;
     }
@@ -201,7 +215,7 @@ export class FinderApp {
     if (!this.softRefreshPending) return;
     window.clearTimeout(this.softRefreshTimer);
     this.softRefreshTimer = window.setTimeout(() => {
-      if (!this.softRefreshPending || this.inlineRenaming || this.previewEditorFocused() || this.destroyed) return;
+      if (!this.softRefreshPending || this.inlineRenaming || this.widthResizing || this.previewEditorFocused() || this.destroyed) return;
       this.softRefreshPending = false;
       void this.fullRefresh();
     }, 180);
@@ -259,7 +273,10 @@ export class FinderApp {
   private rebuildDocumentTagIndex(docs: DocItem[]): void {
     this.taggedDocs = docs;
     this.docTagsById = new Map(docs.map((doc) => [doc.id, doc.tags]));
-    const names = [...new Set(docs.flatMap((doc) => doc.tags))]
+    const names = [...new Set([
+      ...docs.flatMap((doc) => doc.tags),
+      ...this.store.data.pendingTags
+    ])]
       .sort((a, b) => a.localeCompare(b, "zh", { numeric: true }));
     this.documentTags = names.map((name, sort) => ({
       id: name,
@@ -274,9 +291,7 @@ export class FinderApp {
   }
 
   private docsForTag(name: string): DocItem[] {
-    return this.taggedDocs
-      .filter((doc) => doc.tags.includes(name))
-      .sort((a, b) => a.title.localeCompare(b.title, "zh", { numeric: true }));
+    return this.taggedDocs.filter((doc) => doc.tags.includes(name));
   }
 
   /** 点击面板空白或列表后让单键快捷键立即可用；正文和表单继续保留自己的输入焦点。 */
@@ -417,6 +432,8 @@ export class FinderApp {
       if (!this.singleColumnInsideNotebook && this.chain.length === 0) {
         const column = this.buildNotebookColumn();
         column.classList.add("zj-focus-col");
+        // 聚焦首页与进入笔记本后的文档栏共用同一栏宽。
+        column.dataset.widthRole = "focus-documents";
         navigationPanes.push(column);
       } else {
         navigationPanes.push(this.buildFocusDocsColumn());
@@ -455,7 +472,11 @@ export class FinderApp {
     } else {
       this.resetPreview();
       navigationPanes.forEach((pane) => columns.appendChild(pane));
-      this.bindColumnWidths(columns);
+      const standaloneFocus = mode === "single"
+        && navigationPanes.length === 1
+        && navigationPanes[0].classList.contains("zj-focus-col");
+      if (standaloneFocus) this.bindStandaloneFocusWidth(columns, navigationPanes[0]);
+      else this.bindColumnWidths(columns);
       this.navigationPaneCount = navigationPanes.length;
     }
     this.root.appendChild(columns);
@@ -533,6 +554,69 @@ export class FinderApp {
     pane.style.flexBasis = `${Math.round(width)}px`;
   }
 
+  private beginWidthResize(finish: () => void): void {
+    this.resizeCleanup?.();
+    this.widthResizing = true;
+    this.root.classList.add("zj--resizing");
+    this.resizeCleanup = finish;
+  }
+
+  private endWidthResize(): void {
+    this.root.classList.remove("zj--resizing");
+    this.widthResizing = false;
+    this.resizeCleanup = null;
+    if (this.softRefreshPending) this.onFocusOut();
+  }
+
+  /** 聚焦首页没有预览面板，也保留一条可拖分界线，并与进入笔记本后的栏宽共用记忆。 */
+  private bindStandaloneFocusWidth(columns: HTMLElement, pane: HTMLElement): void {
+    const key = this.paneWidthKey(pane, 1);
+    pane.dataset.widthKey = key;
+    this.setPaneWidth(pane, this.store.columnWidth(key) || 280);
+    pane.style.flexGrow = "0";
+    pane.style.flexShrink = "0";
+
+    const handle = document.createElement("div");
+    handle.className = "zj-col-resizer";
+    handle.title = "拖动调整栏宽；双击恢复默认";
+    const rest = document.createElement("div");
+    rest.className = "zj-focus-width-rest";
+    columns.append(handle, rest);
+
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = event.clientX;
+      const startWidth = pane.getBoundingClientRect().width;
+      const move = (moveEvent: PointerEvent) => {
+        const available = columns.getBoundingClientRect().width;
+        const max = Math.max(140, Math.min(560, available - 80));
+        this.setPaneWidth(pane, Math.min(max, Math.max(140, startWidth + moveEvent.clientX - startX)));
+      };
+      const finish = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("blur", finish);
+        this.store.setColumnWidth(key, pane.getBoundingClientRect().width);
+        this.endWidthResize();
+      };
+      this.beginWidthResize(finish);
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", finish, { once: true });
+      window.addEventListener("pointercancel", finish, { once: true });
+      window.addEventListener("blur", finish, { once: true });
+    });
+    handle.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.resizeCleanup?.();
+      this.store.clearColumnWidth(key);
+      this.setPaneWidth(pane, 280);
+    });
+  }
+
   /** 每条可见分栏线都可拖动；栏宽按模式、栏位角色和预览层级分别持久化。 */
   private bindColumnWidths(columns: HTMLElement): void {
     const panes = Array.from(columns.children).filter((child): child is HTMLElement =>
@@ -544,6 +628,9 @@ export class FinderApp {
     );
     const paneCount = panes.length;
     panes.forEach((pane) => {
+      // 拖拽时会临时锁住全部 flex；无论上一轮如何结束，每次绑定都先恢复各栏自身的布局规则。
+      pane.style.removeProperty("flex-grow");
+      pane.style.removeProperty("flex-shrink");
       const key = this.paneWidthKey(pane, paneCount);
       pane.dataset.widthKey = key;
       const stored = this.store.columnWidth(key);
@@ -561,10 +648,16 @@ export class FinderApp {
         if (event.button !== 0) return;
         event.preventDefault();
         event.stopPropagation();
-        this.resizeCleanup?.();
+        // 锁住当前画面的全部实际栏宽；拖一条线时其余栏不再参与 flex 重算。
+        const frozenWidths = panes.map((pane) => pane.getBoundingClientRect().width);
+        panes.forEach((pane, paneIndex) => {
+          this.setPaneWidth(pane, frozenWidths[paneIndex]);
+          pane.style.flexGrow = "0";
+          pane.style.flexShrink = "0";
+        });
         const startX = event.clientX;
-        const leftWidth = left.getBoundingClientRect().width;
-        const rightWidth = right.getBoundingClientRect().width;
+        const leftWidth = frozenWidths[index];
+        const rightWidth = frozenWidths[index + 1];
         const move = (moveEvent: PointerEvent) => {
           const [nextLeft, nextRight] = resizePair(
             leftWidth,
@@ -581,15 +674,17 @@ export class FinderApp {
           window.removeEventListener("pointerup", finish);
           window.removeEventListener("pointercancel", finish);
           window.removeEventListener("blur", finish);
-          this.root.classList.remove("zj--resizing");
-          const leftKey = left.dataset.widthKey;
-          const rightKey = right.dataset.widthKey;
-          if (leftKey) this.store.setColumnWidth(leftKey, Number.parseFloat(left.style.flexBasis) || leftWidth);
-          if (rightKey) this.store.setColumnWidth(rightKey, Number.parseFloat(right.style.flexBasis) || rightWidth);
-          this.resizeCleanup = null;
+          this.store.setColumnWidths(panes.flatMap((pane) => pane.dataset.widthKey
+            ? [[pane.dataset.widthKey, pane.getBoundingClientRect().width] as [string, number]]
+            : []));
+          // 只在拖动期间冻结宽度。结束后导航栏恢复可收缩，预览栏恢复 flex-grow，吞掉全部剩余空间。
+          panes.forEach((pane) => {
+            pane.style.removeProperty("flex-grow");
+            pane.style.removeProperty("flex-shrink");
+          });
+          this.endWidthResize();
         };
-        this.resizeCleanup = finish;
-        this.root.classList.add("zj--resizing");
+        this.beginWidthResize(finish);
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", finish, { once: true });
         window.addEventListener("pointercancel", finish, { once: true });
@@ -649,7 +744,6 @@ export class FinderApp {
       if (event.button !== 0) return;
       event.preventDefault();
       event.stopPropagation();
-      this.resizeCleanup?.();
       const startX = event.clientX;
       const startWidth = preview.getBoundingClientRect().width;
       const startScroll = navigation.scrollLeft;
@@ -664,14 +758,12 @@ export class FinderApp {
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
         window.removeEventListener("blur", finish);
-        this.root.classList.remove("zj--resizing");
         this.navigationScrollLeft = navigation.scrollLeft;
         const width = fitPreviewWidth(preview.getBoundingClientRect().width);
         this.store.setColumnWidth(key, width);
-        this.resizeCleanup = null;
+        this.endWidthResize();
       };
-      this.resizeCleanup = finish;
-      this.root.classList.add("zj--resizing");
+      this.beginWidthResize(finish);
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", finish, { once: true });
       window.addEventListener("pointercancel", finish, { once: true });
@@ -722,16 +814,15 @@ export class FinderApp {
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
         window.removeEventListener("blur", finish);
-        this.root.classList.remove("zj--resizing");
         const nextRatio = Number.parseFloat(getComputedStyle(pair).getPropertyValue("--zj-notebook-width")) / 100;
         const width = pair.getBoundingClientRect().width;
-        this.store.setColumnWidth(notebookKey, width * nextRatio);
-        this.store.setColumnWidth(docsKey, width * (1 - nextRatio));
-        this.resizeCleanup = null;
+        this.store.setColumnWidths([
+          [notebookKey, width * nextRatio],
+          [docsKey, width * (1 - nextRatio)]
+        ]);
+        this.endWidthResize();
       };
-      this.resizeCleanup?.();
-      this.resizeCleanup = finish;
-      this.root.classList.add("zj--resizing");
+      this.beginWidthResize(finish);
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", finish, { once: true });
       window.addEventListener("pointercancel", finish, { once: true });
@@ -756,7 +847,7 @@ export class FinderApp {
     btns.className = "zj-toolbar-btns";
     btns.innerHTML = `
       <span class="zj-tbtn${this.searchOpen ? " zj-tbtn--active" : ""}" data-role="search" title="搜索文档（F）"><svg><use xlink:href="#iconSearch"></use></svg></span>
-      <span class="zj-tbtn${this.navigationSource === "tags" ? " zj-tbtn--active" : ""}" data-role="tags" title="标签浏览"><svg><use xlink:href="#iconTags"></use></svg></span>
+      <span class="zj-tbtn${this.navigationSource === "tags" ? " zj-tbtn--active" : ""}" data-role="tags" title="标签浏览（T）"><svg><use xlink:href="#iconTags"></use></svg></span>
       <span class="zj-tbtn" data-role="settings" title="设置（S）"><svg><use xlink:href="#iconSettings"></use></svg></span>`;
     btns.querySelector("[data-role=search]")!.addEventListener("click", this.toggleSearch);
     btns.querySelector("[data-role=tags]")!.addEventListener("click", () => void this.toggleTagMode());
@@ -778,7 +869,7 @@ export class FinderApp {
         ));
       }
     } else if (this.columnMode() === "single") {
-      parts.push(`<button type="button" class="zj-crumb${!this.singleColumnInsideNotebook && this.chain.length === 0 ? " zj-crumb--current" : ""}" data-crumb-level="-2" title="返回笔记本列表">笔记本</button>`);
+      parts.push(`<button type="button" class="zj-crumb zj-crumb--home${!this.singleColumnInsideNotebook && this.chain.length === 0 ? " zj-crumb--current" : ""}" data-crumb-level="-2" title="返回首页" aria-label="返回笔记本首页"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10.8 12 3l9 7.8v9.7a.5.5 0 0 1-.5.5h-5.8v-6.2H9.3V21H3.5a.5.5 0 0 1-.5-.5z"></path></svg></button>`);
       if (nb && (this.singleColumnInsideNotebook || this.chain.length > 0)) {
         parts.push(`<button type="button" class="zj-crumb${this.chain.length === 0 ? " zj-crumb--current" : ""}" data-crumb-level="-1" title="返回笔记本根部">${escapeHTML(nb.name)}</button>`);
       }
@@ -814,7 +905,9 @@ export class FinderApp {
         });
       });
     } else {
-      crumbs.innerHTML = `<span class="zj-crumb-hint">${this.navigationSource === "tags" ? "选择一个标签开始浏览" : "单击展开与预览，双击打开笔记，点击图标可更换"}</span>`;
+      crumbs.innerHTML = this.navigationSource === "tags"
+        ? ""
+        : `<span class="zj-crumb-hint">单击展开与预览，双击打开笔记，点击图标可更换</span>`;
     }
     bar.appendChild(crumbs);
     bar.appendChild(btns);
@@ -976,6 +1069,23 @@ export class FinderApp {
     return this.documentTags.find((tag) => tag.id === this.activeTagId) || null;
   }
 
+  private tagSortPref(): SortPref {
+    const pref = this.store.sortPref(TAGS_KEY);
+    return TAG_SORTS.includes(pref.by) ? pref : { by: "nameAsc" };
+  }
+
+  private tagDocumentSortPref(key: string): SortPref {
+    const pref = this.store.sortPref(key);
+    return TAG_DOC_SORTS.includes(pref.by) ? pref : { by: "nameAsc" };
+  }
+
+  private sortedDocumentTags(): FinderTag[] {
+    const tags = [...this.documentTags];
+    return this.tagSortPref().by === "nameDesc"
+      ? tags.sort((a, b) => b.name.localeCompare(a.name, "zh", { numeric: true }))
+      : tags.sort((a, b) => a.name.localeCompare(b.name, "zh", { numeric: true }));
+  }
+
   private buildTagColumn(): HTMLElement {
     const col = document.createElement("div");
     col.className = "zj-col zj-tag-col";
@@ -983,7 +1093,7 @@ export class FinderApp {
     const list = document.createElement("div");
     list.className = "zj-list zj-tag-list";
     list.dataset.scrollKey = "__tags__";
-    const tags = this.documentTags;
+    const tags = this.sortedDocumentTags();
     if (!tags.length) list.innerHTML = `<div class="zj-empty">显示的笔记本中还没有文档标签</div>`;
     for (const tag of tags) {
       const row = document.createElement("div");
@@ -999,18 +1109,80 @@ export class FinderApp {
       list.appendChild(row);
     }
     const footer = document.createElement("div");
-    footer.className = "zj-footer";
-    footer.innerHTML = `<span class="zj-footer-hint">原生文档标签</span>`;
+    footer.className = "zj-footer zj-tag-footer";
+    const pref = this.tagSortPref();
+    footer.innerHTML = `
+      <button class="zj-fbtn${pref.by === "nameAsc" ? "" : " zj-fbtn--on"}" data-role="sort" title="标签排序：${SORT_LABELS[pref.by]}">
+        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg>
+      </button>
+      <button class="zj-fbtn" data-role="add" title="新建标签">
+        <svg><use xlink:href="#iconAdd"></use></svg>
+      </button>`;
+    footer.querySelector<HTMLElement>("[data-role=sort]")!.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const menu = new Menu();
+      for (const by of TAG_SORTS) {
+        menu.addItem({
+          icon: SORT_ICONS[by],
+          checked: pref.by === by,
+          label: SORT_LABELS[by],
+          click: () => {
+            this.store.setSortBy(TAGS_KEY, by);
+            this.render();
+          }
+        });
+      }
+      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      menu.open({ x: rect.left, y: rect.top, isLeft: false });
+    });
+    footer.querySelector<HTMLElement>("[data-role=add]")!.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void this.createAvailableTag();
+    });
     col.appendChild(list);
     col.appendChild(footer);
     return col;
   }
 
-  private buildTagResultFooter(): HTMLElement {
+  private buildTagResultFooter(ctx: ColumnCtx): HTMLElement {
     const footer = document.createElement("div");
     footer.className = "zj-footer zj-tag-result-footer";
-    footer.innerHTML = `<span class="zj-footer-hint">${this.tagDocs.length} 篇文档</span>`;
+    const pref = this.tagDocumentSortPref(ctx.key);
+    footer.innerHTML = `
+      <button class="zj-fbtn${pref.by === "nameAsc" ? "" : " zj-fbtn--on"}" data-role="sort" title="本栏排序：${SORT_LABELS[pref.by]}">
+        <svg><use xlink:href="#${SORT_ICONS[pref.by]}"></use></svg>
+      </button>`;
+    footer.querySelector<HTMLElement>("[data-role=sort]")!.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const menu = new Menu();
+      for (const by of TAG_DOC_SORTS) {
+        menu.addItem({
+          icon: SORT_ICONS[by],
+          checked: pref.by === by,
+          label: SORT_LABELS[by],
+          click: () => {
+            this.store.setSortBy(ctx.key, by);
+            this.render();
+          }
+        });
+      }
+      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      menu.open({ x: rect.left, y: rect.top, isLeft: false });
+    });
     return footer;
+  }
+
+  private async createAvailableTag(): Promise<void> {
+    const value = await editTagDialog("新建文档标签");
+    if (!value) return;
+    if (this.documentTags.some((tag) => tag.name === value.name)) {
+      showMessage("已有同名标签", 4000, "error");
+      return;
+    }
+    this.store.setTagColor(value.name, value.color);
+    this.store.addPendingTag(value.name);
+    this.rebuildDocumentTagIndex(this.taggedDocs);
+    await this.loadTag(value.name);
   }
 
   private async createTag(item: DocItem): Promise<void> {
@@ -1023,6 +1195,7 @@ export class FinderApp {
     this.store.setTagColor(value.name, value.color);
     try {
       await api.setDocumentTags(item.id, [...this.tagsForDoc(item), value.name]);
+      this.store.removePendingTag(value.name);
       if (this.navigationSource === "tags") this.activeTagId = value.name;
       await this.fullRefresh(true);
     } catch (error) {
@@ -1041,10 +1214,8 @@ export class FinderApp {
         const docs = this.docsForTag(tag.name);
         try {
           if (value.name !== tag.name) {
-            await Promise.all(docs.map((doc) => api.setDocumentTags(
-              doc.id,
-              doc.tags.map((name) => name === tag.name ? value.name : name)
-            )));
+            if (docs.length) await api.renameTag(tag.name, value.name);
+            else this.store.renamePendingTag(tag.name, value.name);
             this.store.removeTagColor(tag.name);
             if (this.activeTagId === tag.name) this.activeTagId = value.name;
           }
@@ -1057,17 +1228,22 @@ export class FinderApp {
     });
     menu.addItem({
       icon: "iconTrashcan",
-      label: "从文档移除标签",
-      click: () => confirm("移除文档标签", `从当前显示的 ${this.docsForTag(tag.name).length} 篇文档移除「${escapeHTML(tag.name)}」？正文中的同名标签不会受影响。`, () => {
-        void Promise.all(this.docsForTag(tag.name).map((doc) => api.setDocumentTags(
-          doc.id,
-          doc.tags.filter((name) => name !== tag.name)
-        ))).then(() => {
+      label: "删除标签",
+      click: () => {
+        const native = this.docsForTag(tag.name).length > 0;
+        const message = native
+          ? `删除思源原生标签「${escapeHTML(tag.name)}」？所有文档和正文中的同名标签都会被移除。`
+          : `删除待用标签「${escapeHTML(tag.name)}」？`;
+        confirm("删除标签", message, () => {
+          const removing = native ? api.removeTag(tag.name) : Promise.resolve();
+          void removing.then(() => {
+          this.store.removePendingTag(tag.name);
           this.store.removeTagColor(tag.name);
           if (this.activeTagId === tag.name) this.activeTagId = null;
           return this.fullRefresh(true);
-        }).catch((error) => showMessage(`移除标签失败：${(error as Error).message}`, 6000, "error"));
-      })
+          }).catch((error) => showMessage(`删除标签失败：${(error as Error).message}`, 6000, "error"));
+        });
+      }
     });
     menu.open({ x: event.clientX, y: event.clientY });
   }
@@ -1148,7 +1324,7 @@ export class FinderApp {
       this.chain = trail.length ? trail : [doc];
       this.childLists = [];
       this.selectedHeadingId = null;
-      this.expandedColumnLevel = Math.max(0, this.chain.length - 1);
+      this.expandedColumnLevel = Math.max(0, this.chain.length - (doc.subFileCount > 0 ? 1 : 2));
       this.singleColumnInsideNotebook = this.columnMode() === "single";
       await this.fullRefresh(true);
     } catch (error) {
@@ -1417,6 +1593,7 @@ export class FinderApp {
    * 根组的有效排序偏好 = 整栏依据 + 本组手动顺序。
    */
   private prefFor(ctx: ColumnCtx): SortPref {
+    if (ctx.virtual) return this.tagDocumentSortPref(ctx.key);
     if (!ctx.parentDoc) {
       return {
         by: this.store.sortPref(ROOT_DOCS_KEY).by,
@@ -1493,7 +1670,7 @@ export class FinderApp {
       return col;
     }
 
-    const items = ctx.virtual ? this.tagDocs : sortItems(this.itemsOf(ctx), this.prefFor(ctx));
+    const items = sortItems(ctx.virtual ? this.tagDocs : this.itemsOf(ctx), this.prefFor(ctx));
     if (!items.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
     const selected = this.chain[level];
     for (const item of items) {
@@ -1512,7 +1689,7 @@ export class FinderApp {
     }
     if (!ctx.virtual) this.bindDropTarget(list, ctx, null);
     col.appendChild(list);
-    col.appendChild(ctx.virtual ? this.buildTagResultFooter() : (level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx)));
+    col.appendChild(ctx.virtual ? this.buildTagResultFooter(ctx) : (level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx)));
     return col;
   }
 
@@ -1524,7 +1701,7 @@ export class FinderApp {
     const col = document.createElement("div");
     col.className = "zj-col zj-focus-col";
     col.dataset.widthRole = "focus-documents";
-    const level = Math.max(0, this.chain.length - 1);
+    const level = Math.min(this.expandedColumnLevel, Math.max(0, this.chain.length - 1));
     const ctx = this.contextAtLevel(level);
     const list = document.createElement("div");
     list.className = "zj-list zj-focus-tree";
@@ -1536,7 +1713,7 @@ export class FinderApp {
       return col;
     }
 
-    const items = ctx.virtual ? this.tagDocs : sortItems(this.itemsOf(ctx), this.prefFor(ctx));
+    const items = sortItems(ctx.virtual ? this.tagDocs : this.itemsOf(ctx), this.prefFor(ctx));
     if (!items.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
     const selected = this.chain[level];
     for (const item of items) {
@@ -1554,7 +1731,7 @@ export class FinderApp {
     }
     if (!ctx.virtual) this.bindDropTarget(list, ctx, null);
     col.appendChild(list);
-    col.appendChild(ctx.virtual ? this.buildTagResultFooter() : (level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx)));
+    col.appendChild(ctx.virtual ? this.buildTagResultFooter(ctx) : (level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx)));
     return col;
   }
 
@@ -1858,7 +2035,11 @@ export class FinderApp {
       return;
     }
 
-    const level = visibleDocumentLevel(this.chain.length, this.childLists.length, this.columnMode());
+    const level = visibleDocumentLevel(
+      this.chain.length,
+      this.expandedColumnLevel,
+      this.columnMode()
+    );
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       const list = this.displayedColumn(level);
       if (!list.length) return;
@@ -1899,13 +2080,15 @@ export class FinderApp {
     }
   };
 
-  /** 单键 S/F 仅在可见访达页签的非编辑状态生效。 */
+  /** 单键 S/F/T/I 仅在可见访达页签的非编辑状态生效。 */
   private onPanelShortcutKeyDown = (event: KeyboardEvent): void => {
     const bounds = this.root.getBoundingClientRect();
     if (!this.root.isConnected || bounds.width <= 0 || bounds.height <= 0) return;
     const settingsShortcut = isSettingsShortcut(event);
     const searchShortcut = isSearchShortcut(event);
-    if (!settingsShortcut && !searchShortcut) return;
+    const tagShortcut = isTagShortcut(event);
+    const infoShortcut = isInfoShortcut(event);
+    if (!settingsShortcut && !searchShortcut && !tagShortcut && !infoShortcut) return;
     const editorSelector = "input, textarea, select, [contenteditable=true], .b3-dialog";
     const target = event.target as HTMLElement;
     if (document.querySelector(".b3-dialog")) return;
@@ -1913,7 +2096,13 @@ export class FinderApp {
     event.preventDefault();
     event.stopPropagation();
     if (settingsShortcut) this.openSettings();
-    else if (!this.searchOpen) this.toggleSearch();
+    else if (searchShortcut) {
+      if (!this.searchOpen) this.toggleSearch();
+    } else if (tagShortcut) {
+      void this.toggleTagMode();
+    } else {
+      this.togglePreviewInfo();
+    }
   };
 
   private onDocumentPointerDown = (event: PointerEvent): void => {
@@ -1927,6 +2116,7 @@ export class FinderApp {
     // 快捷键可能在指针刚离开分栏线时触发；先结束拖拽，并让弹窗期间的分栏线彻底失活。
     this.resizeCleanup?.();
     this.resizeCleanup = null;
+    this.widthResizing = false;
     this.root.classList.remove("zj--resizing");
     this.root.classList.add("zj--settings-open");
     openSettingsDialog(this.notebooks, this.store.data.settings, (patch) => {
@@ -2017,14 +2207,12 @@ export class FinderApp {
     this.chain = [...this.chain.slice(0, level), item];
     this.childLists = this.childLists.slice(0, level);
     this.selectedHeadingId = null;
-    if (this.columnMode() === "all") {
-      this.expandedColumnLevel = nextExpandedColumnLevel(
-        this.expandedColumnLevel,
-        level,
-        fromInlineTree,
-        item.subFileCount > 0
-      );
-    }
+    this.expandedColumnLevel = nextExpandedColumnLevel(
+      this.expandedColumnLevel,
+      level,
+      fromInlineTree,
+      item.subFileCount > 0
+    );
     this.activeNotebook = item.box;
     this.store.setLastNotebook(item.box);
     // 先反馈选中状态，不让子文档接口的耗时拖慢点击响应。
@@ -2159,6 +2347,7 @@ export class FinderApp {
     if (!selected) return;
     try {
       await api.setDocumentTags(item.id, selected);
+      selected.forEach((name) => this.store.removePendingTag(name));
       await this.fullRefresh(true);
     } catch (error) {
       showMessage(`设置标签失败：${(error as Error).message}`, 6000, "error");
@@ -2389,12 +2578,17 @@ export class FinderApp {
   private ensurePreviewPanel(): HTMLElement {
     if (this.previewPanel) return this.previewPanel;
     const panel = document.createElement("div");
-    panel.className = "zj-preview";
+    panel.className = "zj-preview zj-preview--empty";
     panel.innerHTML = `
       <div class="zj-preview-main">
         <div class="zj-preview-heading-host"></div>
         <div class="zj-preview-heading-resizer" title="拖动调整标题栏宽度；双击恢复默认"></div>
         <div class="zj-preview-doc"></div>
+      </div>
+      <div class="zj-preview-info-divider">
+        <button type="button" class="zj-preview-info-toggle" aria-expanded="true" title="收起信息面板">
+          <svg><use xlink:href="#iconDown"></use></svg>
+        </button>
       </div>
       <div class="zj-preview-info"></div>`;
     this.previewPanel = panel;
@@ -2402,6 +2596,13 @@ export class FinderApp {
     this.previewHeadingHost = panel.querySelector(".zj-preview-heading-host") as HTMLElement;
     this.previewDocHost = panel.querySelector(".zj-preview-doc") as HTMLElement;
     this.previewInfoEl = panel.querySelector(".zj-preview-info") as HTMLElement;
+    this.previewInfoToggle = panel.querySelector(".zj-preview-info-toggle") as HTMLButtonElement;
+    this.previewInfoToggle.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.togglePreviewInfo();
+    });
+    this.setPreviewInfoCollapsed(this.store.data.state.infoCollapsed === true, false);
     this.previewHeadingResizeObserver = new ResizeObserver(() => {
       if (!this.previewMainEl?.classList.contains("zj-preview-main--with-headings")) return;
       if (this.root.classList.contains("zj--resizing")) return;
@@ -2414,7 +2615,6 @@ export class FinderApp {
       if (event.button !== 0 || !this.previewMainEl?.classList.contains("zj-preview-main--with-headings")) return;
       event.preventDefault();
       event.stopPropagation();
-      this.resizeCleanup?.();
       const startX = event.clientX;
       const startWidth = this.previewHeadingHost!.getBoundingClientRect().width;
       const move = (moveEvent: PointerEvent) => this.setPreviewHeadingWidth(startWidth + moveEvent.clientX - startX);
@@ -2423,12 +2623,10 @@ export class FinderApp {
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
         window.removeEventListener("blur", finish);
-        this.root.classList.remove("zj--resizing");
         this.store.setColumnWidth(this.headingWidthKey(), this.previewHeadingHost!.getBoundingClientRect().width);
-        this.resizeCleanup = null;
+        this.endWidthResize();
       };
-      this.resizeCleanup = finish;
-      this.root.classList.add("zj--resizing");
+      this.beginWidthResize(finish);
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", finish, { once: true });
       window.addEventListener("pointercancel", finish, { once: true });
@@ -2455,6 +2653,7 @@ export class FinderApp {
     this.previewScopeObserver = null;
     window.cancelAnimationFrame(this.previewScopeFrame);
     window.cancelAnimationFrame(this.previewInfoResizeFrame);
+    window.clearTimeout(this.previewInfoAnimationTimer);
     this.previewInfoResizeObserver?.disconnect();
     this.previewInfoResizeObserver = null;
     if (this.previewPanel) {
@@ -2463,9 +2662,49 @@ export class FinderApp {
       this.previewMainEl?.classList.remove("zj-preview-main--with-headings");
       this.previewDocHost!.innerHTML = "";
       this.previewInfoEl!.innerHTML = "";
-      this.previewInfoEl!.style.removeProperty("height");
+      this.previewInfoEl!.style.removeProperty("--zj-info-height");
       this.previewPanel.classList.remove("zj-preview--heading");
+      this.previewPanel.classList.add("zj-preview--empty");
     }
+  }
+
+  /** 信息面板折叠后仍保留分界线中央按钮；再次点击恢复动态内容高度。 */
+  private togglePreviewInfo(): void {
+    const panel = this.previewPanel;
+    if (!panel
+      || panel.classList.contains("zj-preview--empty")
+      || panel.classList.contains("zj-preview--heading")
+      || !this.previewInfoEl?.firstElementChild) return;
+    const collapsed = !panel.classList.contains("zj-preview--info-collapsed");
+    this.setPreviewInfoCollapsed(collapsed);
+    this.store.setInfoCollapsed(collapsed);
+  }
+
+  private setPreviewInfoCollapsed(collapsed: boolean, animate = true): void {
+    const panel = this.previewPanel;
+    const toggle = this.previewInfoToggle;
+    const info = this.previewInfoEl;
+    if (!panel || !toggle || !info) return;
+    window.clearTimeout(this.previewInfoAnimationTimer);
+    panel.classList.toggle("zj-preview--info-animating", animate);
+    panel.classList.toggle("zj-preview--info-collapsed", collapsed);
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.title = collapsed ? "展开信息面板" : "收起信息面板";
+    const use = toggle.querySelector("use");
+    use?.setAttribute("xlink:href", collapsed ? "#iconUp" : "#iconDown");
+    if (animate) {
+      const finish = (): void => {
+        info.removeEventListener("transitionend", onEnd);
+        panel.classList.remove("zj-preview--info-animating");
+        window.clearTimeout(this.previewInfoAnimationTimer);
+      };
+      const onEnd = (event: TransitionEvent): void => {
+        if (event.target === info && event.propertyName === "height") finish();
+      };
+      info.addEventListener("transitionend", onEnd);
+      this.previewInfoAnimationTimer = window.setTimeout(finish, 260);
+    }
+    if (!collapsed) window.requestAnimationFrame(() => this.bindPreviewInfoHeight());
   }
 
   /**
@@ -2487,7 +2726,7 @@ export class FinderApp {
         const style = getComputedStyle(info);
         const chrome = [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]
           .reduce((sum, value) => sum + (Number.parseFloat(value) || 0), 0);
-        info.style.height = `${Math.max(90, Math.ceil(content.scrollHeight + chrome))}px`;
+        info.style.setProperty("--zj-info-height", `${Math.max(90, Math.ceil(content.scrollHeight + chrome))}px`);
       });
     };
     this.previewInfoResizeObserver = new ResizeObserver(update);
@@ -2500,6 +2739,7 @@ export class FinderApp {
     const scopeChanged = nextHeadingId !== this.previewHeadingId;
     this.previewHeadingId = nextHeadingId;
     this.previewPanel?.classList.toggle("zj-preview--heading", !!heading);
+    this.previewPanel?.classList.remove("zj-preview--empty");
     // 同一篇且内容未变：什么都不做，重复 render 不会引起任何闪烁
     if (doc.id === this.previewDocId && doc.mtime === this.previewDocMtime) {
       if (scopeChanged) this.applyPreviewScope(true);

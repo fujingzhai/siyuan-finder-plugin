@@ -355,22 +355,22 @@ export function openSettingsDialog(
                 </span>
               </label>
             </div>
-            <div class="zj-settings-expand-options" data-role="expand-options" ${settings.columnMode === "single" ? "hidden" : ""}>
+            <div class="zj-settings-expand-options${settings.columnMode === "single" ? " zj-settings-expand-options--disabled" : ""}" data-role="expand-options">
               <div class="zj-settings-subcaption">展开模式设置</div>
               <label class="b3-label zj-settings-option">
-                <input type="checkbox" class="b3-switch fn__flex-center" data-role="persistent-roots"
-                  ${settings.rootMode === "persistentRoots" ? "checked" : ""}>
-                <span>
-                  <strong>笔记本与一级笔记常驻</strong>
-                  <small>关闭时仅常驻笔记本，文档继续逐层展开。</small>
-                </span>
-              </label>
-              <label class="b3-label zj-settings-option">
                 <input type="checkbox" class="b3-switch fn__flex-center" data-role="fit-all-columns"
-                  ${settings.fitAllColumns ? "checked" : ""}>
+                  ${settings.fitAllColumns ? "checked" : ""} ${settings.columnMode === "single" ? "disabled" : ""}>
                 <span>
                   <strong>整面板显示全部栏位</strong>
                   <small>关闭后导航栏保持宽度、可横向滚动，预览始终固定在右侧。</small>
+                </span>
+              </label>
+              <label class="b3-label zj-settings-option">
+                <input type="checkbox" class="b3-switch fn__flex-center" data-role="persistent-roots"
+                  ${settings.rootMode === "persistentRoots" ? "checked" : ""} ${settings.columnMode === "single" ? "disabled" : ""}>
+                <span>
+                  <strong>笔记本与一级笔记常驻</strong>
+                  <small>关闭时仅常驻笔记本，文档继续逐层展开。</small>
                 </span>
               </label>
             </div>
@@ -397,11 +397,17 @@ export function openSettingsDialog(
   });
 
   const expandOptions = dialog.element.querySelector<HTMLElement>("[data-role=expand-options]")!;
-  dialog.element.querySelectorAll<HTMLInputElement>("input[name=zj-column-mode]").forEach((radio) => {
-    radio.addEventListener("change", () => {
-      expandOptions.hidden = dialog.element.querySelector<HTMLInputElement>("input[name=zj-column-mode]:checked")?.value === "single";
+  const syncExpandOptions = () => {
+    const disabled = dialog.element.querySelector<HTMLInputElement>("input[name=zj-column-mode]:checked")?.value === "single";
+    expandOptions.classList.toggle("zj-settings-expand-options--disabled", disabled);
+    expandOptions.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((input) => {
+      input.disabled = disabled;
     });
+  };
+  dialog.element.querySelectorAll<HTMLInputElement>("input[name=zj-column-mode]").forEach((radio) => {
+    radio.addEventListener("change", syncExpandOptions);
   });
+  syncExpandOptions();
 
   const [cancelBtn, okBtn] = Array.from(dialog.element.querySelectorAll(".b3-dialog__action .b3-button"));
   cancelBtn.addEventListener("click", () => dialog.destroy());

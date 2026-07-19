@@ -21,6 +21,7 @@ const DEFAULT_DATA: StoreData = {
   },
   sortPrefs: {},
   tagColors: {},
+  pendingTags: [],
   state: { columnWidths: {} }
 };
 
@@ -54,6 +55,9 @@ export class Store {
       settings,
       sortPrefs: raw.sortPrefs || {},
       tagColors: raw.tagColors && typeof raw.tagColors === "object" ? raw.tagColors : legacyColors,
+      pendingTags: Array.isArray(raw.pendingTags)
+        ? [...new Set(raw.pendingTags.filter((tag): tag is string => typeof tag === "string" && !!tag.trim()))]
+        : [],
       state: {
         ...(raw.state || {}),
         columnWidths: raw.state?.columnWidths || {}
@@ -135,6 +139,11 @@ export class Store {
     this.save();
   }
 
+  setInfoCollapsed(collapsed: boolean): void {
+    this.data.state.infoCollapsed = collapsed;
+    this.save();
+  }
+
   columnWidth(key: string): number | undefined {
     const value = this.data.state.columnWidths?.[key];
     return typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -143,6 +152,16 @@ export class Store {
   setColumnWidth(key: string, width: number): void {
     const widths = this.data.state.columnWidths || (this.data.state.columnWidths = {});
     widths[key] = Math.round(width);
+    this.save();
+  }
+
+  /** 一次拖拽结束时成组保存，避免连续写入让界面收到多轮状态事件。 */
+  setColumnWidths(entries: Array<[string, number]>): void {
+    if (!entries.length) return;
+    const widths = this.data.state.columnWidths || (this.data.state.columnWidths = {});
+    entries.forEach(([key, width]) => {
+      widths[key] = Math.round(width);
+    });
     this.save();
   }
 
@@ -165,6 +184,26 @@ export class Store {
   removeTagColor(name: string): void {
     if (!(name in this.data.tagColors)) return;
     delete this.data.tagColors[name];
+    this.save();
+  }
+
+  addPendingTag(name: string): void {
+    const value = name.trim();
+    if (!value || this.data.pendingTags.includes(value)) return;
+    this.data.pendingTags.push(value);
+    this.save();
+  }
+
+  removePendingTag(name: string): void {
+    const next = this.data.pendingTags.filter((tag) => tag !== name);
+    if (next.length === this.data.pendingTags.length) return;
+    this.data.pendingTags = next;
+    this.save();
+  }
+
+  renamePendingTag(oldName: string, newName: string): void {
+    if (!this.data.pendingTags.includes(oldName)) return;
+    this.data.pendingTags = [...new Set(this.data.pendingTags.map((tag) => tag === oldName ? newName : tag))];
     this.save();
   }
 }

@@ -7,8 +7,10 @@ import {
   headingAncestorIds,
   headingTreeDepths,
   isEdgeJumpShortcut,
+  isInfoShortcut,
   isSettingsShortcut,
   isSearchShortcut,
+  isTagShortcut,
   nativeDocumentTagsFromIAL,
   moveIdToEnd,
   nextExpandedColumnLevel,
@@ -70,6 +72,7 @@ test("column modes migrate legacy settings and follow the visible focused level"
   assert.equal(normalizeColumnMode("invalid"), "all");
   assert.equal(visibleDocumentLevel(0, 0, "single"), 0);
   assert.equal(visibleDocumentLevel(2, 2, "single"), 1);
+  assert.equal(visibleDocumentLevel(5, 3, "single"), 3);
   assert.equal(visibleDocumentLevel(2, 2, "all"), 1);
 });
 
@@ -78,9 +81,9 @@ test("switching browse modes preserves the current document depth", () => {
     singleColumnInsideNotebook: true,
     expandedColumnLevel: 2
   });
-  assert.deepEqual(transitionColumnMode("all", 5, 0), {
+  assert.deepEqual(transitionColumnMode("all", 5, 3), {
     singleColumnInsideNotebook: false,
-    expandedColumnLevel: 4
+    expandedColumnLevel: 3
   });
   assert.deepEqual(transitionColumnMode("single", 0, 0), {
     singleColumnInsideNotebook: false,
@@ -181,4 +184,39 @@ test("search shortcut accepts plain F only", () => {
   assert.equal(isSearchShortcut({ ...plain, ctrlKey: true }), false);
   assert.equal(isSearchShortcut({ ...plain, shiftKey: true }), false);
   assert.equal(isSearchShortcut({ ...plain, isComposing: true }), false);
+});
+
+test("tag shortcut accepts plain T only", () => {
+  const plain = {
+    key: "t",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    isComposing: false
+  };
+  assert.equal(isTagShortcut(plain), true);
+  assert.equal(isTagShortcut({ ...plain, key: "T" }), true);
+  assert.equal(isTagShortcut({ ...plain, metaKey: true }), false);
+  assert.equal(isTagShortcut({ ...plain, shiftKey: true }), false);
+  assert.equal(isTagShortcut({ ...plain, repeat: true }), false);
+});
+
+test("info shortcut accepts plain I only", () => {
+  const plain = {
+    key: "i",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    isComposing: false
+  };
+  assert.equal(isInfoShortcut(plain), true);
+  assert.equal(isInfoShortcut({ ...plain, key: "I" }), true);
+  assert.equal(isInfoShortcut({ ...plain, altKey: true }), false);
+  assert.equal(isInfoShortcut({ ...plain, shiftKey: true }), false);
+  assert.equal(isInfoShortcut({ ...plain, repeat: true }), false);
+  assert.equal(isInfoShortcut({ ...plain, isComposing: true }), false);
 });

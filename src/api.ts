@@ -157,6 +157,16 @@ export async function setDocumentTags(id: string, tags: string[]): Promise<void>
   await kernel("/api/attr/setBlockAttrs", { id, attrs: { tags: normalized.join(",") } });
 }
 
+/** 重命名思源原生标签；会同步更新使用该标签的文档与正文块。 */
+export async function renameTag(oldLabel: string, newLabel: string): Promise<void> {
+  await kernel("/api/tag/renameTag", { oldLabel, newLabel });
+}
+
+/** 删除思源原生标签；会从所有使用位置移除该标签。 */
+export async function removeTag(label: string): Promise<void> {
+  await kernel("/api/tag/removeTag", { label });
+}
+
 /** 一次查询全部笔记本的一级文档数量，避免访达模式为了显示计数而加载每个根列表。 */
 export async function countRootDocsByNotebook(): Promise<Map<string, number>> {
   const rows = await kernel<Array<{ box: string; count: number | string }>>("/api/query/sql", {

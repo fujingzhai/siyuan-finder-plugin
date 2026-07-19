@@ -76,9 +76,13 @@ export interface StoreData {
   sortPrefs: Record<string, SortPref>;
   /** 思源原生标签没有颜色；这里只保存访达补充的“标签名 → 颜色”。 */
   tagColors: Record<string, string>;
+  /** 尚未绑定文档的待用标签；首次分配后即转为思源原生文档标签。 */
+  pendingTags: string[];
   /** 面板运行状态（上次定位的笔记本等） */
   state: {
     lastNotebook?: string;
+    /** 预览下方的信息面板是否收起；分界线中央的按钮始终保留用于恢复。 */
+    infoCollapsed?: boolean;
     /** 用户拖动后的栏宽偏好；key 区分模式、层级和栏位角色。 */
     columnWidths?: Record<string, number>;
   };

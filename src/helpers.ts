@@ -56,9 +56,7 @@ export function transitionColumnMode(
 ): { singleColumnInsideNotebook: boolean; expandedColumnLevel: number } {
   return {
     singleColumnInsideNotebook: nextMode === "single" && chainLength > 0,
-    expandedColumnLevel: nextMode === "all"
-      ? Math.max(expandedColumnLevel, Math.max(0, chainLength - 1))
-      : expandedColumnLevel
+    expandedColumnLevel: Math.min(expandedColumnLevel, Math.max(0, chainLength - 1))
   };
 }
 
@@ -72,10 +70,10 @@ export function normalizeColumnMode(value: unknown, _legacyLimit?: unknown): Col
 /** 聚焦模式默认在当前选中文档所在层移动；显式浏览下一层由调用方覆盖。 */
 export function visibleDocumentLevel(
   chainLength: number,
-  _childListCount: number,
+  focusedLevel: number,
   mode: ColumnMode
 ): number {
-  if (mode !== "all") return Math.max(0, chainLength - 1);
+  if (mode !== "all") return Math.min(Math.max(0, focusedLevel), Math.max(0, chainLength - 1));
   return chainLength - 1;
 }
 
@@ -202,6 +200,28 @@ export function isSettingsShortcut(event: SettingsShortcutEvent): boolean {
 /** 面板内的单键搜索入口；与 S 一样由调用方排除编辑器和弹窗。 */
 export function isSearchShortcut(event: PlainPanelShortcutEvent): boolean {
   return event.key.toLowerCase() === "f"
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.altKey
+    && !event.shiftKey
+    && !event.repeat
+    && !event.isComposing;
+}
+
+/** 面板内的单键标签入口；与 S/F 一样由调用方排除编辑器和弹窗。 */
+export function isTagShortcut(event: PlainPanelShortcutEvent): boolean {
+  return event.key.toLowerCase() === "t"
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.altKey
+    && !event.shiftKey
+    && !event.repeat
+    && !event.isComposing;
+}
+
+/** 面板内的信息区开合入口；I 取 Information，编辑状态仍由调用方排除。 */
+export function isInfoShortcut(event: PlainPanelShortcutEvent): boolean {
+  return event.key.toLowerCase() === "i"
     && !event.metaKey
     && !event.ctrlKey
     && !event.altKey

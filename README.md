@@ -69,7 +69,7 @@ MIT
 
 请备注您的链滴账户名或其他任何社交账户，我会将您列入插件赞助名单，以表感激。您的支持是我创作的最大动力！
 
-| ![微信支付](assets/sponsor-wechat.png) | ![支付宝](assets/sponsor-alipay.jpg) |
+| ![微信支付](https://fastly.jsdelivr.net/gh/fujingzhai/siyuan-finder-plugin@main/assets/sponsor-wechat.png) | ![支付宝](https://fastly.jsdelivr.net/gh/fujingzhai/siyuan-finder-plugin@main/assets/sponsor-alipay.jpg) |
 | :---: | :---: |
 
 ## 赞助者

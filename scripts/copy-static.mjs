@@ -17,8 +17,3 @@ const i18n = resolve(root, "i18n");
 if (existsSync(i18n)) {
   cpSync(i18n, resolve(dist, "i18n"), { recursive: true });
 }
-
-const assets = resolve(root, "assets");
-if (existsSync(assets)) {
-  cpSync(assets, resolve(dist, "assets"), { recursive: true });
-}

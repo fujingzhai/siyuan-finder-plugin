@@ -100,22 +100,37 @@ export async function listDocs(notebook: string, path: string): Promise<DocItem[
   }));
 }
 
-/** 只按文档标题搜索；内容块不会进入结果。 */
+/**
+ * 只按文档标题搜索；内容块不会进入结果。
+ *
+ * 走内核全文搜索通道而不是直接 SQL LIKE：文档块的 content 就是文档名，
+ * 因此 types 只开 document 即等价于「只命中文档名」，同时能吃到内核的
+ * 繁简互通与大小写设置（设置 - 搜索 - 区分繁简 / 区分大小写）。裸 SQL 的
+ * LIKE 走 SQLite 原生比较，吃不到这两个开关，简体关键词搜不到繁体标题。
+ * 笔记本过滤只能用 paths，传 boxes 会被内核忽略。
+ */
 export async function searchDocs(keyword: string, notebooks: string[], limit = 80): Promise<DocItem[]> {
   const query = keyword.trim();
   if (!query || !notebooks.length) return [];
-  const boxes = notebooks.map(sqlText).join(", ");
-  const contains = sqlText(`%${query}%`);
-  const exact = sqlText(query);
-  const prefix = sqlText(`${query}%`);
-  const rows = await kernel<RawDocRow[]>("/api/query/sql", {
-    stmt: docSelect(
-      `b.box IN (${boxes}) AND b.content LIKE ${contains}`,
-      `ORDER BY CASE WHEN b.content = ${exact} THEN 0 WHEN b.content LIKE ${prefix} THEN 1 ELSE 2 END, b.updated DESC`,
-      limit
-    )
+  const data = await kernel<{ blocks?: { id: string }[] }>("/api/search/fullTextSearchBlock", {
+    query,
+    method: 0,
+    types: { document: true },
+    paths: notebooks,
+    page: 1,
+    pageSize: Math.max(1, Math.min(5000, limit))
   });
-  return rowsToDocs(rows || []);
+  const docs = await getDocsByIds((data.blocks || []).map((block) => block.id));
+  // 内核已按相关度给出顺序，这里只把完全相同、以关键词开头的标题稳定地提前。
+  const lower = query.toLowerCase();
+  return docs
+    .map((doc, index) => {
+      const title = doc.title.toLowerCase();
+      const rank = title === lower ? 0 : title.startsWith(lower) ? 1 : 2;
+      return { doc, rank, index };
+    })
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.doc);
 }
 
 /** 按 ID 批量恢复文档元数据，并保持调用方给出的顺序。 */

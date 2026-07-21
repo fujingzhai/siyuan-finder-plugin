@@ -93,6 +93,7 @@ export class FinderApp {
 
   private searchOpen = false;
   private searchQuery = "";
+  private searchCaret: number | null = null;
   private searchResults: DocItem[] = [];
   private searchLoading = false;
   private searchTimer = 0;
@@ -197,7 +198,7 @@ export class FinderApp {
   /** 外部（ws 事件）触发的软刷新：保留选中链与滚动位置。 */
   refreshSoft(): void {
     if (this.destroyed || this.dragging) return;
-    if (this.inlineRenaming || this.widthResizing || this.previewEditorFocused()) {
+    if (this.refreshBlocked()) {
       this.softRefreshPending = true;
       return;
     }
@@ -205,9 +206,20 @@ export class FinderApp {
     void this.fullRefresh();
   }
 
+  /** 正在输入的场景一律推迟整树重绘，否则重建 DOM 会打断输入。 */
+  private refreshBlocked(): boolean {
+    return this.inlineRenaming || this.widthResizing || this.previewEditorFocused() || this.searchTyping();
+  }
+
   private previewEditorFocused(): boolean {
     const active = document.activeElement;
     return !!active && !!this.previewDocHost?.contains(active);
+  }
+
+  private searchTyping(): boolean {
+    if (!this.searchOpen) return false;
+    const active = document.activeElement;
+    return !!active && !!active.closest(".zj-search-popover");
   }
 
   /** 编辑器失焦后再补一次后台刷新；点击文档导航时会由导航动作主动取消。 */
@@ -215,7 +227,7 @@ export class FinderApp {
     if (!this.softRefreshPending) return;
     window.clearTimeout(this.softRefreshTimer);
     this.softRefreshTimer = window.setTimeout(() => {
-      if (!this.softRefreshPending || this.inlineRenaming || this.widthResizing || this.previewEditorFocused() || this.destroyed) return;
+      if (!this.softRefreshPending || this.destroyed || this.refreshBlocked()) return;
       this.softRefreshPending = false;
       void this.fullRefresh();
     }, 180);
@@ -922,11 +934,17 @@ export class FinderApp {
       <div class="zj-search-field"><svg><use xlink:href="#iconSearch"></use></svg><input type="search" placeholder="搜索文档标题" value="${escapeHTML(this.searchQuery)}" autocomplete="off"></div>
       <div class="zj-search-results"></div>`;
     const input = popover.querySelector<HTMLInputElement>("input")!;
+    const rememberCaret = (): void => {
+      this.searchCaret = input.selectionStart ?? input.value.length;
+    };
     input.addEventListener("input", () => {
       this.searchQuery = input.value;
+      rememberCaret();
       window.clearTimeout(this.searchTimer);
       this.searchTimer = window.setTimeout(() => void this.runSearch(), 160);
     });
+    input.addEventListener("keyup", rememberCaret);
+    input.addEventListener("click", rememberCaret);
     input.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -939,7 +957,12 @@ export class FinderApp {
       }
     });
     this.renderSearchResults(popover.querySelector<HTMLElement>(".zj-search-results")!);
-    window.requestAnimationFrame(() => input.focus({ preventScroll: true }));
+    // 重绘会重建输入框，此时 value 来自属性、光标默认落在 0；必须补回上次的位置。
+    window.requestAnimationFrame(() => {
+      input.focus({ preventScroll: true });
+      const caret = Math.min(this.searchCaret ?? input.value.length, input.value.length);
+      input.setSelectionRange(caret, caret);
+    });
     return popover;
   }
 
@@ -1007,6 +1030,7 @@ export class FinderApp {
     window.clearTimeout(this.searchTimer);
     this.searchSeq += 1;
     this.searchQuery = "";
+    this.searchCaret = null;
     this.searchResults = [];
     this.searchLoading = false;
     this.searchOpen = true;
@@ -1019,6 +1043,7 @@ export class FinderApp {
     this.searchOpen = false;
     this.searchSeq += 1;
     this.searchQuery = "";
+    this.searchCaret = null;
     this.searchResults = [];
     this.searchLoading = false;
     this.render();

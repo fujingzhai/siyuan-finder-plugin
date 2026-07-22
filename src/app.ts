@@ -20,6 +20,7 @@ import {
   isTagShortcut,
   moveIdToEnd,
   nextExpandedColumnLevel,
+  previewFontScale,
   resizePair,
   selectionRevealSelector,
   shouldShowInlineChildren,
@@ -129,6 +130,7 @@ export class FinderApp {
   private previewHeadingHost: HTMLElement | null = null;
   private previewHeadingResizeObserver: ResizeObserver | null = null;
   private previewDocHost: HTMLElement | null = null;
+  private previewFontResizeObserver: ResizeObserver | null = null;
   private previewInfoEl: HTMLElement | null = null;
   private previewInfoToggle: HTMLButtonElement | null = null;
   private previewInfoResizeObserver: ResizeObserver | null = null;
@@ -184,6 +186,8 @@ export class FinderApp {
     this.previewInfoResizeObserver = null;
     this.previewHeadingResizeObserver?.disconnect();
     this.previewHeadingResizeObserver = null;
+    this.previewFontResizeObserver?.disconnect();
+    this.previewFontResizeObserver = null;
     this.previewScopeObserver?.disconnect();
     this.previewScopeObserver = null;
     window.cancelAnimationFrame(this.previewScopeFrame);
@@ -256,6 +260,17 @@ export class FinderApp {
   private destroyGraph(): void {
     const canvas = this.previewInfoEl?.querySelector<HTMLCanvasElement>(".zj-graph");
     if (canvas) destroyLocalGraph(canvas);
+  }
+
+  /** 正文以思源编辑器字号为基准；自动模式再按当前正文可用宽度平滑收束。 */
+  private updatePreviewFontScale(): void {
+    if (!this.previewDocHost) return;
+    const scale = previewFontScale(
+      this.previewDocHost.getBoundingClientRect().width,
+      this.store.data.settings.previewFontScale
+    );
+    this.previewDocHost.style.setProperty("--zj-preview-font-scale", `${scale}%`);
+    this.previewDocHost.dataset.fontScale = String(scale);
   }
 
   // ---------- 数据加载 ----------
@@ -2601,7 +2616,10 @@ export class FinderApp {
 
   /** 卷尾预览列：DOM 跨渲染常驻复用，只有切换文档时才重建内容，避免闪烁。 */
   private ensurePreviewPanel(): HTMLElement {
-    if (this.previewPanel) return this.previewPanel;
+    if (this.previewPanel) {
+      this.updatePreviewFontScale();
+      return this.previewPanel;
+    }
     const panel = document.createElement("div");
     panel.className = "zj-preview zj-preview--empty";
     panel.innerHTML = `
@@ -2627,6 +2645,9 @@ export class FinderApp {
       event.stopPropagation();
       this.togglePreviewInfo();
     });
+    this.previewFontResizeObserver = new ResizeObserver(() => this.updatePreviewFontScale());
+    this.previewFontResizeObserver.observe(this.previewDocHost);
+    this.updatePreviewFontScale();
     this.setPreviewInfoCollapsed(this.store.data.state.infoCollapsed === true, false);
     this.previewHeadingResizeObserver = new ResizeObserver(() => {
       if (!this.previewMainEl?.classList.contains("zj-preview-main--with-headings")) return;

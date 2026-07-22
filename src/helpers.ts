@@ -136,6 +136,18 @@ export function defaultHeadingPaneWidth(previewWidth: number): number {
   return Math.min(max, Math.max(150, Math.min(270, ideal)));
 }
 
+/**
+ * 预览正文字号比例：自动模式随实际正文宽度在 72%–85% 间平滑变化，
+ * 窄栏优先保留每行可读字数，宽栏则更接近用户的编辑器字号。
+ */
+export function previewFontScale(previewWidth: number, preference: unknown): number {
+  if (typeof preference === "number" && Number.isFinite(preference)) {
+    return Math.min(100, Math.max(70, Math.round(preference)));
+  }
+  const progress = Math.min(1, Math.max(0, (Math.max(0, previewWidth) - 320) / 400));
+  return Math.round((72 + progress * 13) * 10) / 10;
+}
+
 /** 标题控制范围：从自身开始，到下一个同级或更高层级标题之前结束。 */
 export function headingSectionBounds(levels: number[], selectedIndex: number): [number, number] {
   if (selectedIndex < 0 || selectedIndex >= levels.length) return [-1, -1];

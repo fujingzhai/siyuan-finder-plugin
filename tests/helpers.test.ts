@@ -15,6 +15,7 @@ import {
   moveIdToEnd,
   nextExpandedColumnLevel,
   normalizeColumnMode,
+  previewFontScale,
   resizePair,
   selectionRevealSelector,
   shouldShowInlineChildren,
@@ -119,6 +120,16 @@ test("heading pane keeps a restrained ratio and protects document width", () => 
   assert.equal(defaultHeadingPaneWidth(800), 200);
   assert.equal(defaultHeadingPaneWidth(1200), 264);
   assert.equal(defaultHeadingPaneWidth(2000), 270);
+});
+
+test("preview font follows width in auto mode and honors a fixed preference", () => {
+  assert.equal(previewFontScale(320, "auto"), 72);
+  assert.equal(previewFontScale(520, "auto"), 78.5);
+  assert.equal(previewFontScale(720, "auto"), 85);
+  assert.equal(previewFontScale(1200, undefined), 85);
+  assert.equal(previewFontScale(360, 80), 80);
+  assert.equal(previewFontScale(360, 120), 100);
+  assert.equal(previewFontScale(360, 50), 70);
 });
 
 test("heading preview ends at the next peer or ancestor heading", () => {

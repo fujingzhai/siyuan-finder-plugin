@@ -17,7 +17,8 @@ const DEFAULT_DATA: StoreData = {
     rootMode: "finder",
     columnMode: "all",
     fitAllColumns: true,
-    showHeadings: false
+    showHeadings: false,
+    previewFontScale: "auto"
   },
   sortPrefs: {},
   tagColors: {},
@@ -45,6 +46,9 @@ export class Store {
     const rawSettings = (raw.settings || {}) as Partial<Settings> & { columnLimit?: unknown };
     const settings = { ...DEFAULT_DATA.settings, ...rawSettings };
     settings.columnMode = normalizeColumnMode(rawSettings.columnMode, rawSettings.columnLimit);
+    settings.previewFontScale = typeof rawSettings.previewFontScale === "number"
+      ? Math.min(100, Math.max(70, Math.round(rawSettings.previewFontScale)))
+      : "auto";
     delete (settings as Partial<Settings> & { columnLimit?: unknown }).columnLimit;
     const legacyColors = Object.fromEntries(
       (Array.isArray(raw.tags) ? raw.tags : [])

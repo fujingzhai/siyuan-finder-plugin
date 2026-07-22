@@ -68,6 +68,8 @@ export interface Settings {
   fitAllColumns: boolean;
   /** 在预览正文左侧显示当前文档的标题大纲；默认关闭。 */
   showHeadings: boolean;
+  /** 预览正文相对编辑器字号的比例；auto 会按正文实际宽度在 72%–85% 间调整。 */
+  previewFontScale: "auto" | number;
 }
 
 export interface StoreData {

@@ -1064,6 +1064,7 @@
   position: relative;
   overflow: hidden;
   background: var(--b3-theme-background);
+  font-size: var(--b3-font-size-editor);
 }
 
 /* 双缓冲：新画面渲染完成（--live）前不可见，旧画面在其下保持显示 */
@@ -1097,7 +1098,7 @@
   width: 100% !important;
   max-width: none !important;
   padding: 12px clamp(20px, 5%, 64px) 32px !important;
-  font-size: 13px;
+  font-size: var(--zj-preview-font-scale, 78.5%);
   margin: 0 auto;
   box-sizing: border-box;
 }
@@ -1545,13 +1546,10 @@
   display: grid;
   gap: 6px;
   margin-top: 9px;
-  padding-left: 13px;
-  border-left: 2px solid color-mix(in srgb, var(--b3-theme-primary) 35%, var(--b3-border-color));
 }
 
 .zj-settings-expand-options--disabled {
   opacity: 0.46;
-  border-left-color: var(--b3-border-color);
   filter: saturate(0.35);
 }
 

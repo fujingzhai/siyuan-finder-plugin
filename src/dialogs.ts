@@ -374,6 +374,25 @@ export function openSettingsDialog(
                 </span>
               </label>
             </div>
+            <div class="zj-settings-caption">预览显示</div>
+            <label class="b3-label zj-settings-option zj-settings-select-row">
+              <span>
+                <strong>预览正文字号</strong>
+                <small>自动模式随正文宽度在编辑器字号的 72%–85% 间调整。</small>
+              </span>
+              <select class="b3-select fn__flex-center" data-role="preview-font-scale">
+                ${[
+                  ["auto", "自动（推荐）"],
+                  ["70", "编辑器的 70%"],
+                  ["75", "编辑器的 75%"],
+                  ["80", "编辑器的 80%"],
+                  ["85", "编辑器的 85%"],
+                  ["90", "编辑器的 90%"],
+                  ["95", "编辑器的 95%"],
+                  ["100", "与编辑器一致"]
+                ].map(([value, label]) => `<option value="${value}" ${String(settings.previewFontScale) === value ? "selected" : ""}>${label}</option>`).join("")}
+              </select>
+            </label>
             <label class="b3-label zj-settings-option">
               <input type="checkbox" class="b3-switch fn__flex-center" data-role="show-headings"
                 ${settings.showHeadings ? "checked" : ""}>
@@ -419,6 +438,7 @@ export function openSettingsDialog(
     const autoOpen = dialog.element.querySelector<HTMLInputElement>("input[data-role=auto-open]")?.checked ?? true;
     const showHeadings = dialog.element.querySelector<HTMLInputElement>("input[data-role=show-headings]")?.checked ?? false;
     const fitAllColumns = dialog.element.querySelector<HTMLInputElement>("input[data-role=fit-all-columns]")?.checked ?? true;
+    const previewFontValue = dialog.element.querySelector<HTMLSelectElement>("select[data-role=preview-font-scale]")?.value || "auto";
     const columnMode = (
       dialog.element.querySelector<HTMLInputElement>("input[name=zj-column-mode]:checked")?.value || "all"
     ) as Settings["columnMode"];
@@ -428,6 +448,7 @@ export function openSettingsDialog(
       autoOpen,
       showHeadings,
       fitAllColumns,
+      previewFontScale: previewFontValue === "auto" ? "auto" : Number(previewFontValue),
       rootMode: persistentRoots ? "persistentRoots" : "finder",
       columnMode
     });

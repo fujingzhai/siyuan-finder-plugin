@@ -2,11 +2,13 @@ import { Plugin, openTab } from "siyuan";
 import type { Custom } from "siyuan";
 import type { IWebSocketData } from "siyuan";
 import { FinderApp } from "./app";
-import { shouldCreatePanel, shouldRefreshForWs } from "./helpers";
+import { shouldCreatePanel, shouldRefreshForWs, startupPanelAction } from "./helpers";
 import { Store } from "./store";
 import "./style.css";
 
 const TAB_TYPE = "finder_tab";
+const STARTUP_RESTORE_GRACE_MS = 2500;
+const STARTUP_RESTORE_POLL_MS = 100;
 
 interface FinderTabHost extends Custom {
   finderApp?: FinderApp;
@@ -74,6 +76,8 @@ export default class FinderPlugin extends Plugin {
 
     const plugin = this;
     const mountTab = (tab: FinderTabHost) => {
+      // 工作区恢复的页签一旦开始初始化，就立即取消启动自动创建。
+      plugin.cancelStartupOpen();
       this.panelOpenPending = false;
       window.clearTimeout(this.panelOpenTimer);
 
@@ -134,11 +138,23 @@ export default class FinderPlugin extends Plugin {
     if (this.startupOpenHandled) return;
     this.startupOpenHandled = true;
     if (!this.store.data.settings.autoOpen) return;
-    this.startupOpenTimer = window.setTimeout(() => {
+
+    const startedAt = Date.now();
+    const checkRestoredPanel = () => {
       this.startupOpenTimer = 0;
-      // 已由工作区恢复的访达页签会先完成挂载，无须再次聚焦或创建。
-      if (!this.apps.size) this.openPanel();
-    }, 0);
+      const action = startupPanelAction(
+        this.knownPanelTabs().length,
+        Date.now() - startedAt,
+        STARTUP_RESTORE_GRACE_MS
+      );
+      if (action === "reuse") return;
+      if (action === "wait") {
+        this.startupOpenTimer = window.setTimeout(checkRestoredPanel, STARTUP_RESTORE_POLL_MS);
+        return;
+      }
+      this.openPanel();
+    };
+    checkRestoredPanel();
   }
 
   onunload(): void {
@@ -152,13 +168,25 @@ export default class FinderPlugin extends Plugin {
     this.tabHosts.clear();
   }
 
-  private openedPanelTabs(): FinderTabHost[] {
+  /** 包含工作区已经恢复、但其自定义页签 init 尚未挂载到 DOM 的实例。 */
+  private knownPanelTabs(): FinderTabHost[] {
     const tabs = new Set<FinderTabHost>();
     this.tabHosts.forEach((tab) => tabs.add(tab));
     Object.values(this.getOpenedTab()).flat().forEach((tab) => {
       if (tab.type === TAB_TYPE) tabs.add(tab as FinderTabHost);
     });
-    return [...tabs].filter((tab) => tab.element?.isConnected && tab.tab?.headElement?.isConnected);
+    return [...tabs];
+  }
+
+  private openedPanelTabs(): FinderTabHost[] {
+    return this.knownPanelTabs().filter(
+      (tab) => tab.element?.isConnected && tab.tab?.headElement?.isConnected
+    );
+  }
+
+  private cancelStartupOpen(): void {
+    window.clearTimeout(this.startupOpenTimer);
+    this.startupOpenTimer = 0;
   }
 
   private activateTab(tab: FinderTabHost): void {

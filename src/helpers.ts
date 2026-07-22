@@ -8,6 +8,22 @@ export function shouldCreatePanel(openedCount: number, opening: boolean): boolea
   return openedCount === 0 && !opening;
 }
 
+export type StartupPanelAction = "reuse" | "wait" | "create";
+
+/**
+ * 思源恢复工作区时，自定义页签可能晚于 onLayoutReady 才注册。
+ * 宽限期内持续等待；一旦发现恢复中的访达页签，就交还给工作区复用。
+ */
+export function startupPanelAction(
+  knownCount: number,
+  elapsedMs: number,
+  restoreGraceMs: number
+): StartupPanelAction {
+  if (knownCount > 0) return "reuse";
+  if (elapsedMs < restoreGraceMs) return "wait";
+  return "create";
+}
+
 /**
  * 只有显式请求（首次打开、方向键导航）才返回需要追随的元素。
  * 后台刷新传 false，避免 scrollIntoView 覆盖刚恢复的长列表滚动位置。

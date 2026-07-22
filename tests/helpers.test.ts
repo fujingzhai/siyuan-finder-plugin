@@ -21,6 +21,7 @@ import {
   shouldShowInlineChildren,
   shouldCreatePanel,
   shouldRefreshForWs,
+  startupPanelAction,
   transitionColumnMode,
   visibleDocumentLevel,
   validateDocTitle
@@ -45,6 +46,14 @@ test("panel creation is single-instance even while the first tab is mounting", (
   assert.equal(shouldCreatePanel(1, false), false);
   assert.equal(shouldCreatePanel(0, true), false);
   assert.equal(shouldCreatePanel(2, false), false);
+});
+
+test("startup waits for workspace tab restoration before creating a panel", () => {
+  assert.equal(startupPanelAction(1, 0, 2500), "reuse");
+  assert.equal(startupPanelAction(1, 5000, 2500), "reuse");
+  assert.equal(startupPanelAction(0, 0, 2500), "wait");
+  assert.equal(startupPanelAction(0, 2499, 2500), "wait");
+  assert.equal(startupPanelAction(0, 2500, 2500), "create");
 });
 
 test("background refresh never reveals the selected row", () => {

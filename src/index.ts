@@ -2,13 +2,16 @@ import { Plugin, openTab } from "siyuan";
 import type { Custom } from "siyuan";
 import type { IWebSocketData } from "siyuan";
 import { FinderApp } from "./app";
-import { shouldCreatePanel, shouldRefreshForWs, startupPanelAction } from "./helpers";
+import {
+  customTabLayoutState,
+  shouldCreatePanel,
+  shouldRefreshForWs,
+  shouldReplaceExistingPanel
+} from "./helpers";
 import { Store } from "./store";
 import "./style.css";
 
 const TAB_TYPE = "finder_tab";
-const STARTUP_RESTORE_GRACE_MS = 2500;
-const STARTUP_RESTORE_POLL_MS = 100;
 
 interface FinderTabHost extends Custom {
   finderApp?: FinderApp;
@@ -59,6 +62,7 @@ export default class FinderPlugin extends Plugin {
   private panelOpenPending = false;
   private panelOpenTimer = 0;
   private tabHosts = new Set<FinderTabHost>();
+  private duplicateCloseTimers = new Set<number>();
 
   private scheduleRefresh = (event: CustomEvent<IWebSocketData>): void => {
     if (!this.apps.size || !shouldRefreshForWs(event.detail?.cmd)) return;
@@ -81,12 +85,33 @@ export default class FinderPlugin extends Plugin {
       this.panelOpenPending = false;
       window.clearTimeout(this.panelOpenTimer);
 
-      // 兼容旧版本遗留的重复页签和极快的连续点击：保留先打开的实例，立即收起新副本。
+      const layoutState = plugin.persistedPanelState();
+      if (
+        !plugin.isPinnedTab(tab)
+        && layoutState.pinnedCount > 0
+        && layoutState.count > 1
+      ) {
+        // 固定页签可能仍处于惰性恢复；即使看不到其模型，也先清掉旧版新建的普通副本。
+        plugin.scheduleDuplicateClose(tab);
+        return;
+      }
+
+      // 旧版可能先自动创建普通页签、再恢复固定页签；固定实例必须留下。
       const existing = [...plugin.tabHosts].find((host) => host !== tab && host.element.isConnected);
       if (existing) {
-        plugin.activateTab(existing);
-        window.requestAnimationFrame(() => tab.tab.close());
-        return;
+        const replaceExisting = shouldReplaceExistingPanel(
+          plugin.isPinnedTab(existing),
+          plugin.isPinnedTab(tab)
+        );
+        if (!replaceExisting) {
+          // 两个普通实例通常来自连续点击，仍复用先打开者并给出聚焦反馈。
+          if (!plugin.isPinnedTab(existing) && !plugin.isPinnedTab(tab)) {
+            plugin.activateTab(existing);
+          }
+          plugin.scheduleDuplicateClose(tab);
+          return;
+        }
+        plugin.scheduleDuplicateClose(existing);
       }
       plugin.tabHosts.add(tab);
       if (tab.finderApp) {
@@ -137,24 +162,14 @@ export default class FinderPlugin extends Plugin {
   onLayoutReady(): void {
     if (this.startupOpenHandled) return;
     this.startupOpenHandled = true;
+    this.schedulePersistedDuplicateCleanup();
     if (!this.store.data.settings.autoOpen) return;
-
-    const startedAt = Date.now();
-    const checkRestoredPanel = () => {
+    // uiLayout 比自定义页签 init 更早可用：只要布局中已有访达，就交给思源恢复。
+    if (this.persistedPanelExists()) return;
+    this.startupOpenTimer = window.setTimeout(() => {
       this.startupOpenTimer = 0;
-      const action = startupPanelAction(
-        this.knownPanelTabs().length,
-        Date.now() - startedAt,
-        STARTUP_RESTORE_GRACE_MS
-      );
-      if (action === "reuse") return;
-      if (action === "wait") {
-        this.startupOpenTimer = window.setTimeout(checkRestoredPanel, STARTUP_RESTORE_POLL_MS);
-        return;
-      }
-      this.openPanel();
-    };
-    checkRestoredPanel();
+      if (!this.knownPanelTabs().length && !this.persistedPanelExists()) this.openPanel();
+    }, 0);
   }
 
   onunload(): void {
@@ -162,6 +177,8 @@ export default class FinderPlugin extends Plugin {
     window.clearTimeout(this.refreshDebounce);
     window.clearTimeout(this.startupOpenTimer);
     window.clearTimeout(this.panelOpenTimer);
+    this.duplicateCloseTimers.forEach((timer) => window.clearTimeout(timer));
+    this.duplicateCloseTimers.clear();
     void this.store?.flush();
     this.apps.forEach((app) => app.destroy());
     this.apps.clear();
@@ -181,12 +198,68 @@ export default class FinderPlugin extends Plugin {
   private openedPanelTabs(): FinderTabHost[] {
     return this.knownPanelTabs().filter(
       (tab) => tab.element?.isConnected && tab.tab?.headElement?.isConnected
+    ).sort((left, right) => Number(this.isPinnedTab(right)) - Number(this.isPinnedTab(left)));
+  }
+
+  private isPinnedTab(tab: FinderTabHost): boolean {
+    return tab.tab.headElement.classList.contains("item--pin");
+  }
+
+  private persistedPanelExists(): boolean {
+    return this.persistedPanelState().count > 0;
+  }
+
+  private persistedPanelState(): { count: number; pinnedCount: number } {
+    const siyuanWindow = window as typeof window & {
+      siyuan?: { config?: { uiLayout?: { layout?: unknown } } };
+    };
+    return customTabLayoutState(
+      siyuanWindow.siyuan?.config?.uiLayout?.layout,
+      this.name + TAB_TYPE
     );
   }
 
   private cancelStartupOpen(): void {
     window.clearTimeout(this.startupOpenTimer);
     this.startupOpenTimer = 0;
+  }
+
+  /** init/update 回调结束后再关闭，避免思源仍在恢复模型时 close 被忽略。 */
+  private scheduleDuplicateClose(tab: FinderTabHost): void {
+    const timer = window.setTimeout(() => {
+      this.duplicateCloseTimers.delete(timer);
+      const closeButton = tab.tab.headElement.querySelector<HTMLElement>(".item__close");
+      if (closeButton) closeButton.click();
+      else tab.tab.close();
+    }, 250);
+    this.duplicateCloseTimers.add(timer);
+  }
+
+  /**
+   * 惰性恢复的固定页签可能尚无 Custom 模型，但页签头已在 DOM 中。
+   * 直接按 data-initdata 识别并点击普通副本的关闭按钮，清理旧版遗留布局。
+   */
+  private schedulePersistedDuplicateCleanup(): void {
+    const timer = window.setTimeout(() => {
+      this.duplicateCloseTimers.delete(timer);
+      const modelType = this.name + TAB_TYPE;
+      const headers = [...document.querySelectorAll<HTMLElement>(
+        '[data-type="tab-header"][data-initdata]'
+      )].filter((header) => {
+        try {
+          return JSON.parse(header.dataset.initdata || "{}").customModelType === modelType;
+        } catch {
+          return false;
+        }
+      });
+      if (headers.length < 2 || !headers.some((header) => header.classList.contains("item--pin"))) {
+        return;
+      }
+      headers
+        .filter((header) => !header.classList.contains("item--pin"))
+        .forEach((header) => header.querySelector<HTMLElement>(".item__close")?.click());
+    }, 500);
+    this.duplicateCloseTimers.add(timer);
   }
 
   private activateTab(tab: FinderTabHost): void {
@@ -208,6 +281,8 @@ export default class FinderPlugin extends Plugin {
       this.activateOpenedPanel();
       return;
     }
+    // 页签可能已经写入布局、但尚未创建 Custom 模型；此时等待恢复，绝不另开。
+    if (this.persistedPanelExists()) return;
     if (!shouldCreatePanel(opened.length, this.panelOpenPending)) return;
     this.panelOpenPending = true;
     openTab({

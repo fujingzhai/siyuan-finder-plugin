@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   clampScrollablePreviewWidth,
+  customTabLayoutState,
   defaultHeadingPaneWidth,
   headingSectionBounds,
   headingAncestorIds,
@@ -11,6 +12,7 @@ import {
   isSettingsShortcut,
   isSearchShortcut,
   isTagShortcut,
+  layoutContainsCustomTab,
   nativeDocumentTagsFromIAL,
   moveIdToEnd,
   nextExpandedColumnLevel,
@@ -20,8 +22,8 @@ import {
   selectionRevealSelector,
   shouldShowInlineChildren,
   shouldCreatePanel,
+  shouldReplaceExistingPanel,
   shouldRefreshForWs,
-  startupPanelAction,
   transitionColumnMode,
   visibleDocumentLevel,
   validateDocTitle
@@ -48,12 +50,35 @@ test("panel creation is single-instance even while the first tab is mounting", (
   assert.equal(shouldCreatePanel(2, false), false);
 });
 
-test("startup waits for workspace tab restoration before creating a panel", () => {
-  assert.equal(startupPanelAction(1, 0, 2500), "reuse");
-  assert.equal(startupPanelAction(1, 5000, 2500), "reuse");
-  assert.equal(startupPanelAction(0, 0, 2500), "wait");
-  assert.equal(startupPanelAction(0, 2499, 2500), "wait");
-  assert.equal(startupPanelAction(0, 2500, 2500), "create");
+test("startup recognizes a persisted custom tab before its model mounts", () => {
+  const layout = {
+    children: [
+      { children: { instance: "Editor" } },
+      {
+        pin: true,
+        children: { instance: "Custom", customModelType: "siyuan-finder-pluginfinder_tab" }
+      },
+      {
+        pin: false,
+        active: true,
+        children: { instance: "Custom", customModelType: "siyuan-finder-pluginfinder_tab" }
+      }
+    ]
+  };
+  assert.equal(layoutContainsCustomTab(layout, "siyuan-finder-pluginfinder_tab"), true);
+  assert.equal(layoutContainsCustomTab(layout, "another-plugin-tab"), false);
+  assert.equal(layoutContainsCustomTab(undefined, "siyuan-finder-pluginfinder_tab"), false);
+  assert.deepEqual(customTabLayoutState(layout, "siyuan-finder-pluginfinder_tab"), {
+    count: 2,
+    pinnedCount: 1
+  });
+});
+
+test("a restored pinned panel replaces an earlier unpinned duplicate", () => {
+  assert.equal(shouldReplaceExistingPanel(false, true), true);
+  assert.equal(shouldReplaceExistingPanel(true, false), false);
+  assert.equal(shouldReplaceExistingPanel(true, true), false);
+  assert.equal(shouldReplaceExistingPanel(false, false), false);
 });
 
 test("background refresh never reveals the selected row", () => {

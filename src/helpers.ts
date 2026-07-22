@@ -8,20 +8,43 @@ export function shouldCreatePanel(openedCount: number, opening: boolean): boolea
   return openedCount === 0 && !opening;
 }
 
-export type StartupPanelAction = "reuse" | "wait" | "create";
+export interface CustomTabLayoutState {
+  count: number;
+  pinnedCount: number;
+}
 
-/**
- * 思源恢复工作区时，自定义页签可能晚于 onLayoutReady 才注册。
- * 宽限期内持续等待；一旦发现恢复中的访达页签，就交还给工作区复用。
- */
-export function startupPanelAction(
-  knownCount: number,
-  elapsedMs: number,
-  restoreGraceMs: number
-): StartupPanelAction {
-  if (knownCount > 0) return "reuse";
-  if (elapsedMs < restoreGraceMs) return "wait";
-  return "create";
+/** 从思源已加载的 uiLayout 中统计尚未初始化的自定义页签及其固定状态。 */
+export function customTabLayoutState(layout: unknown, customModelType: string): CustomTabLayoutState {
+  if (!layout || typeof layout !== "object") return { count: 0, pinnedCount: 0 };
+  if (Array.isArray(layout)) {
+    return layout.reduce<CustomTabLayoutState>((state, child) => {
+      const childState = customTabLayoutState(child, customModelType);
+      return {
+        count: state.count + childState.count,
+        pinnedCount: state.pinnedCount + childState.pinnedCount
+      };
+    }, { count: 0, pinnedCount: 0 });
+  }
+  const node = layout as Record<string, unknown>;
+  const children = node.children;
+  if (
+    children
+    && typeof children === "object"
+    && !Array.isArray(children)
+    && (children as Record<string, unknown>).customModelType === customModelType
+  ) {
+    return { count: 1, pinnedCount: node.pin === true ? 1 : 0 };
+  }
+  return customTabLayoutState(children, customModelType);
+}
+
+export function layoutContainsCustomTab(layout: unknown, customModelType: string): boolean {
+  return customTabLayoutState(layout, customModelType).count > 0;
+}
+
+/** 去重时后恢复的固定页签必须取代先挂载的普通页签。 */
+export function shouldReplaceExistingPanel(existingPinned: boolean, incomingPinned: boolean): boolean {
+  return incomingPinned && !existingPinned;
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   headingAncestorIds,
   headingSectionBounds,
   headingTreeDepths,
+  itemClickAction,
   isEdgeJumpShortcut,
   isInfoShortcut,
   isSearchShortcut,
@@ -20,6 +21,7 @@ import {
   isTagShortcut,
   moveIdToEnd,
   nextExpandedColumnLevel,
+  previewLoadDelay,
   previewFontScale,
   resizePair,
   selectionRevealSelector,
@@ -118,9 +120,8 @@ export class FinderApp {
   private destroyed = false;
   private loadSeq = 0;
   private selectionSeq = 0;
-  /** 单击展开的延迟计时器：等一拍以便识别双击打开 */
-  private clickTimer = 0;
-
+  /** 跨列表重绘保留首击，用于不延迟单击的同时识别双击打开。 */
+  private lastItemClick: { id: string; at: number } | null = null;
   private previewSeq = 0;
   private previewTimer = 0;
   private protyle: Protyle | null = null;
@@ -172,9 +173,9 @@ export class FinderApp {
     document.removeEventListener("keydown", this.onPanelShortcutKeyDown, true);
     document.removeEventListener("pointerdown", this.onDocumentPointerDown, true);
     this.destroyed = true;
+    this.lastItemClick = null;
     this.selectionSeq += 1;
     this.previewSeq += 1;
-    window.clearTimeout(this.clickTimer);
     window.clearTimeout(this.previewTimer);
     window.clearTimeout(this.softRefreshTimer);
     window.clearTimeout(this.searchTimer);
@@ -324,6 +325,7 @@ export class FinderApp {
   /** 点击面板空白或列表后让单键快捷键立即可用；正文和表单继续保留自己的输入焦点。 */
   private focusPanel = (event: PointerEvent): void => {
     const target = event.target as HTMLElement;
+    if (!target.closest(".zj-item")) this.lastItemClick = null;
     if (!target.closest("input, textarea, select, [contenteditable=true]")) {
       this.root.focus({ preventScroll: true });
     }
@@ -1942,18 +1944,16 @@ export class FinderApp {
         ? `<span class="zj-item-sub"><span class="zj-item-count">${item.subFileCount}</span><svg class="zj-chevron"><use xlink:href="#${expanded ? "iconDown" : "iconRight"}"></use></svg></span>`
         : ""}`;
 
-    // 单击展开与预览；稍等一拍以识别双击（双击=在编辑器中打开）。
-    // 先给即时的选中反馈，避免延迟期显得没反应。
-    el.addEventListener("click", () => {
-      window.clearTimeout(this.clickTimer);
+    // 单击立即展开与预览；跨重绘记录首击，第二击直接在原生编辑器打开。
+    el.addEventListener("click", (event) => {
+      const now = performance.now();
+      if (itemClickAction(event.detail, now, item.id, this.lastItemClick) === "open") {
+        this.lastItemClick = null;
+        api.openDoc(this.app, item.id);
+        return;
+      }
+      this.lastItemClick = { id: item.id, at: now };
       this.markSelection(el);
-      this.clickTimer = window.setTimeout(() => {
-        void this.selectItem(level, item, false, !!options.treeDepth);
-      }, 230);
-    });
-    el.addEventListener("dblclick", () => {
-      window.clearTimeout(this.clickTimer);
-      api.openDoc(this.app, item.id);
       void this.selectItem(level, item, false, !!options.treeDepth);
     });
     el.addEventListener("contextmenu", (e) => {
@@ -2796,10 +2796,10 @@ export class FinderApp {
     this.previewDocMtime = doc.mtime;
     const seq = ++this.previewSeq;
     window.clearTimeout(this.previewTimer);
-    // 连续点击时防抖；同篇内容更新用更短的延迟
+    // 连续点击保留短防抖；同篇内容更新沿用原有温和延迟。
     this.previewTimer = window.setTimeout(() => {
       void this.loadPreview(seq, doc);
-    }, isNewDoc ? 160 : 60);
+    }, previewLoadDelay(isNewDoc));
   }
 
   /**

@@ -3,6 +3,31 @@ export function shouldRefreshForWs(cmd?: string): boolean {
   return cmd !== "savePetalData";
 }
 
+export interface ItemClickStamp {
+  id: string;
+  at: number;
+}
+
+/**
+ * 首击立即选择；同一文档在系统 click 计数递增，或 500ms 内再次点击时打开。
+ * 记录挂在 FinderApp 而非列表节点上，因此首击重绘 DOM 后仍能识别第二击。
+ */
+export function itemClickAction(
+  detail: number,
+  now: number,
+  clickedId: string,
+  previous: ItemClickStamp | null
+): "select" | "open" {
+  if (!previous || previous.id !== clickedId) return "select";
+  const elapsed = now - previous.at;
+  return detail >= 2 || (elapsed >= 0 && elapsed <= 500) ? "open" : "select";
+}
+
+/** 新文档只保留很短的防抖，内容更新沿用原有温和延迟。 */
+export function previewLoadDelay(isNewDoc: boolean): number {
+  return isNewDoc ? 40 : 60;
+}
+
 /** 只有不存在可复用页签、且当前没有创建请求在途时才允许新建。 */
 export function shouldCreatePanel(openedCount: number, opening: boolean): boolean {
   return openedCount === 0 && !opening;

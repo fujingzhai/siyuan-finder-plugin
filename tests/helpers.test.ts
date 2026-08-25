@@ -7,6 +7,7 @@ import {
   headingSectionBounds,
   headingAncestorIds,
   headingTreeDepths,
+  itemClickAction,
   isEdgeJumpShortcut,
   isInfoShortcut,
   isSettingsShortcut,
@@ -17,6 +18,7 @@ import {
   moveIdToEnd,
   nextExpandedColumnLevel,
   normalizeColumnMode,
+  previewLoadDelay,
   previewFontScale,
   resizePair,
   selectionRevealSelector,
@@ -41,6 +43,20 @@ test("plugin state saves do not trigger a document refresh", () => {
   assert.equal(shouldRefreshForWs("savePetalData"), false);
   assert.equal(shouldRefreshForWs("transactions"), true);
   assert.equal(shouldRefreshForWs(undefined), true);
+});
+
+test("single click reacts immediately and double click survives a list redraw", () => {
+  assert.equal(itemClickAction(1, 1000, "doc-a", null), "select");
+  assert.equal(itemClickAction(2, 1100, "doc-a", { id: "doc-a", at: 1000 }), "open");
+  assert.equal(itemClickAction(1, 1300, "doc-a", { id: "doc-a", at: 1000 }), "open");
+  assert.equal(itemClickAction(2, 1100, "doc-b", { id: "doc-a", at: 1000 }), "select");
+  assert.equal(itemClickAction(1, 1600, "doc-a", { id: "doc-a", at: 1000 }), "select");
+  assert.equal(itemClickAction(1, 900, "doc-a", { id: "doc-a", at: 1000 }), "select");
+});
+
+test("new previews keep only a short anti-churn delay", () => {
+  assert.equal(previewLoadDelay(true), 40);
+  assert.equal(previewLoadDelay(false), 60);
 });
 
 test("panel creation is single-instance even while the first tab is mounting", () => {

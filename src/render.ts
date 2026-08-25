@@ -9,6 +9,7 @@ export function escapeHTML(text: string): string {
 }
 
 const EMOJI_CODE = /^[0-9a-fA-F]{2,8}(-[0-9a-fA-F]{2,8})*$/;
+const IMAGE_FILE = /\.(?:apng|avif|gif|jpe?g|png|svg|webp)$/i;
 
 function emojiFromCode(code: string): string {
   try {
@@ -16,6 +17,18 @@ function emojiFromCode(code: string): string {
   } catch {
     return "";
   }
+}
+
+/**
+ * 思源把 data/emojis 下的自定义表情只保存为文件名（如 "wechat.png"），
+ * 但浏览器端实际从 /emojis/ 提供文件。带目录的资源路径与动态图标接口
+ * 已经是相对思源根目录的 URL；完整 URL 则保持原样。
+ */
+function iconImageSrc(icon: string): string | null {
+  if (/^(?:https?:|data:|blob:)/i.test(icon)) return icon;
+  if (!icon.includes("/") && IMAGE_FILE.test(icon)) return `/emojis/${icon}`;
+  if (icon.includes("/")) return icon.startsWith("/") ? icon : `/${icon}`;
+  return null;
 }
 
 /**
@@ -30,8 +43,10 @@ function iconRender(icon: string, fallback: string, cls: string): string {
       const emoji = emojiFromCode(icon);
       if (emoji) return `<span class="${cls}">${emoji}</span>`;
     }
-    if (icon.includes("/") || icon.includes(".")) {
-      return `<img class="${cls} zj-icon--img" src="/${escapeHTML(icon.replace(/^\//, ""))}">`;
+    const src = iconImageSrc(icon);
+    if (src) {
+      const privacy = /^https?:/i.test(src) ? ' referrerpolicy="no-referrer"' : "";
+      return `<img class="${cls} zj-icon--img" src="${escapeHTML(src)}" alt="" aria-hidden="true" draggable="false"${privacy}>`;
     }
     return `<span class="${cls}">${escapeHTML(icon)}</span>`;
   }

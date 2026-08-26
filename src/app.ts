@@ -5,6 +5,7 @@ import type { Store } from "./store";
 import type { DocItem, FinderTag, HeadingItem, NotebookInfo, SortBy, SortPref } from "./types";
 import { NOTEBOOKS_KEY, NOTEBOOK_SORTS, ROOT_DOCS_KEY, SORT_ICONS, SORT_LABELS } from "./types";
 import { docIconHTML, escapeHTML, fmtTime, iconHTML, notebookIconHTML, sortItems, sortNotebooks } from "./render";
+import { reconcileNativeTreeIcons, syncNativeTreeIcon } from "./native-tree";
 import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { assignTagsDialog, editTagDialog, openSettingsDialog, pickMoveTarget, TAG_COLORS, textPrompt } from "./dialogs";
 import {
@@ -115,6 +116,9 @@ export class FinderApp {
   /** 编辑预览时收到的 ws 更新，离开编辑器后才执行，避免打断光标。 */
   private softRefreshPending = false;
   private softRefreshTimer = 0;
+  /** 原生文档树可能晚于固定访达页签挂载；启动时短暂重试，随后全部释放。 */
+  private nativeTreeReconcileTimers: number[] = [];
+  private nativeTreeReconcileScheduled = false;
   /** 就地重命名期间禁止后台刷新替换正在编辑的列表节点。 */
   private inlineRenaming = false;
   private destroyed = false;
@@ -179,6 +183,8 @@ export class FinderApp {
     window.clearTimeout(this.previewTimer);
     window.clearTimeout(this.softRefreshTimer);
     window.clearTimeout(this.searchTimer);
+    this.nativeTreeReconcileTimers.forEach((timer) => window.clearTimeout(timer));
+    this.nativeTreeReconcileTimers = [];
     this.searchSeq += 1;
     this.tagLoadSeq += 1;
     window.cancelAnimationFrame(this.previewInfoResizeFrame);
@@ -363,6 +369,8 @@ export class FinderApp {
       if (seq !== this.loadSeq || this.destroyed) return;
       this.rootLists = new Map(loadTargets.map((nb, i) => [nb.id, lists[i]]));
       this.rebuildDocumentTagIndex(taggedDocs);
+      this.reconcileNativeTree();
+      this.scheduleStartupNativeTreeReconcile();
 
       if (this.navigationSource === "tags") {
         if (this.activeTagId && !this.documentTags.some((tag) => tag.id === this.activeTagId)) {
@@ -424,6 +432,28 @@ export class FinderApp {
     } catch (err) {
       if (seq !== this.loadSeq || this.destroyed) return;
       this.root.innerHTML = `<div class="zj-loading">加载失败：${escapeHTML((err as Error).message)}</div>`;
+    }
+  }
+
+  private reconcileNativeTree(): void {
+    const docs = [
+      ...[...this.rootLists.values()].flat(),
+      ...this.taggedDocs,
+      ...this.chain,
+      ...this.childLists.flat()
+    ];
+    reconcileNativeTreeIcons(this.notebooks, docs);
+  }
+
+  private scheduleStartupNativeTreeReconcile(): void {
+    if (this.nativeTreeReconcileScheduled) return;
+    this.nativeTreeReconcileScheduled = true;
+    for (const delay of [250, 1000, 2500]) {
+      const timer = window.setTimeout(() => {
+        if (!this.destroyed) this.reconcileNativeTree();
+        this.nativeTreeReconcileTimers = this.nativeTreeReconcileTimers.filter((item) => item !== timer);
+      }, delay);
+      this.nativeTreeReconcileTimers.push(timer);
     }
   }
 
@@ -1525,7 +1555,10 @@ export class FinderApp {
         e.stopPropagation();
         this.openIconPicker(nbIcon, (emoji) => {
           void api.setNotebookIcon(nb.id, emoji)
-            .then(() => this.fullRefresh())
+            .then(() => {
+              syncNativeTreeIcon("notebook", nb.id, emoji);
+              return this.fullRefresh();
+            })
             .catch((err) => showMessage(`设置图标失败：${(err as Error).message}`, 6000, "error"));
         });
       });
@@ -1969,7 +2002,10 @@ export class FinderApp {
         e.stopPropagation();
         this.openIconPicker(docIcon, (emoji) => {
           void api.setDocIcon(item.id, emoji)
-            .then(() => this.fullRefresh())
+            .then(() => {
+              syncNativeTreeIcon("doc", item.id, emoji);
+              return this.fullRefresh();
+            })
             .catch((err) => showMessage(`设置图标失败：${(err as Error).message}`, 6000, "error"));
         });
       });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { docIconHTML, notebookIconHTML } from "../src/render.ts";
+import { docIconHTML, nativeIconHTML, notebookIconHTML } from "../src/render.ts";
 
 test("custom emoji filenames resolve through SiYuan's /emojis route", () => {
   const html = notebookIconHTML({
@@ -29,4 +29,13 @@ test("image icons preserve absolute URLs and root relative resource routes", () 
 test("emoji code points and literal icons keep their existing rendering", () => {
   assert.equal(docIconHTML("1f5f3-fe0f"), '<span class="zj-icon">🗳️</span>');
   assert.equal(docIconHTML("✒"), '<span class="zj-icon">✒</span>');
+});
+
+test("native tree icon markup has no Finder wrapper", () => {
+  assert.equal(nativeIconHTML("1f9ea"), "🧪");
+  assert.equal(
+    nativeIconHTML("api/icon/getDynamicIcon?type=5&color=%23d23f31"),
+    '<img class="" src="/api/icon/getDynamicIcon?type=5&amp;color=%23d23f31"/>'
+  );
+  assert.equal(nativeIconHTML("wechat.png"), '<img class="" src="/emojis/wechat.png"/>');
 });

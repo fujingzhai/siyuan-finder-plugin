@@ -53,6 +53,24 @@ function iconRender(icon: string, fallback: string, cls: string): string {
   return `<span class="${cls}">${fallback}</span>`;
 }
 
+/**
+ * 生成思源原生文档树图标容器所需的 innerHTML。
+ * 原生树已经提供尺寸与布局容器，因此这里不再包裹访达自己的 zj-icon 节点。
+ */
+export function nativeIconHTML(icon: string): string {
+  if (!icon) return "";
+  if (EMOJI_CODE.test(icon)) {
+    const emoji = emojiFromCode(icon);
+    if (emoji) return emoji;
+  }
+  const src = iconImageSrc(icon);
+  if (src) {
+    const privacy = /^https?:/i.test(src) ? ' referrerpolicy="no-referrer"' : "";
+    return `<img class="" src="${escapeHTML(src)}"${privacy}/>`;
+  }
+  return escapeHTML(icon);
+}
+
 export function iconHTML(item: DocItem, cls = "zj-icon"): string {
   return iconRender(item.icon, item.subFileCount > 0 ? "📁" : "📄", cls);
 }

@@ -1464,6 +1464,7 @@ export class FinderApp {
     grid.dataset.scrollKey = ROOT_GRID_SCROLL_KEY;
 
     const sortedNotebooks = sortNotebooks(shown, this.store.sortPref(NOTEBOOKS_KEY));
+    let activeDocsFooterCtx: ColumnCtx | null = null;
     let row = 1;
     for (const [notebookIndex, nb] of sortedNotebooks.entries()) {
       const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
@@ -1483,6 +1484,9 @@ export class FinderApp {
           grid.appendChild(el);
           if (!expanded) return;
           const childCtx: ColumnCtx = { key: item.id, box: item.box, parentDoc: item, title: item.title };
+          // 总览模式会把当前一级文档的子文档直接展开在第二栏内。
+          // 此时栏底工具条必须控制眼前这组子文档，而不是继续控制所有笔记本的一级文档。
+          activeDocsFooterCtx = childCtx;
           const children = sortItems(this.childLists[0], this.store.sortPref(item.id));
           children.forEach((child) => {
             const childEl = this.buildItem(childCtx, child, 1, { treeDepth: 1 });
@@ -1524,7 +1528,9 @@ export class FinderApp {
     const footers = document.createElement("div");
     footers.className = "zj-root-footers";
     footers.appendChild(this.buildNotebookFooter());
-    footers.appendChild(this.buildRootDocsFooter());
+    footers.appendChild(activeDocsFooterCtx
+      ? this.buildActiveListFooter(activeDocsFooterCtx)
+      : this.buildRootDocsFooter());
     pair.appendChild(grid);
     pair.appendChild(footers);
     return pair;
@@ -1748,12 +1754,16 @@ export class FinderApp {
     const items = sortItems(ctx.virtual ? this.tagDocs : this.itemsOf(ctx), this.prefFor(ctx));
     if (!items.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
     const selected = this.chain[level];
+    let activeFooterCtx = ctx;
     for (const item of items) {
       const expanded = shouldShowInlineChildren(level, this.expandedColumnLevel)
         && !!selected && selected.id === item.id && !!this.childLists[level]?.length;
       list.appendChild(this.buildItem(ctx, item, level, { expanded }));
       if (!expanded) continue;
       const childCtx: ColumnCtx = { key: item.id, box: item.box, parentDoc: item, title: item.title };
+      // 同一栏已经展开到子文档时，底部排序/新建必须作用于眼前这组子文档，
+      // 不能继续悄悄修改上一级同级项（根栏时即 2025/2026）的设置。
+      activeFooterCtx = childCtx;
       const children = sortItems(this.childLists[level], this.store.sortPref(item.id));
       const branch = document.createElement("div");
       branch.className = "zj-focus-children zj-expand-children";
@@ -1764,7 +1774,7 @@ export class FinderApp {
     }
     if (!ctx.virtual) this.bindDropTarget(list, ctx, null);
     col.appendChild(list);
-    col.appendChild(ctx.virtual ? this.buildTagResultFooter(ctx) : (level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx)));
+    col.appendChild(this.buildActiveListFooter(activeFooterCtx));
     return col;
   }
 
@@ -1791,11 +1801,13 @@ export class FinderApp {
     const items = sortItems(ctx.virtual ? this.tagDocs : this.itemsOf(ctx), this.prefFor(ctx));
     if (!items.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
     const selected = this.chain[level];
+    let activeFooterCtx = ctx;
     for (const item of items) {
       const expanded = !!selected && selected.id === item.id && !!this.childLists[level]?.length;
       list.appendChild(this.buildItem(ctx, item, level, { expanded }));
       if (!expanded) continue;
       const childCtx: ColumnCtx = { key: item.id, box: item.box, parentDoc: item, title: item.title };
+      activeFooterCtx = childCtx;
       const children = sortItems(this.childLists[level], this.store.sortPref(item.id));
       const branch = document.createElement("div");
       branch.className = "zj-focus-children";
@@ -1806,7 +1818,7 @@ export class FinderApp {
     }
     if (!ctx.virtual) this.bindDropTarget(list, ctx, null);
     col.appendChild(list);
-    col.appendChild(ctx.virtual ? this.buildTagResultFooter(ctx) : (level === 0 ? this.buildRootDocsFooter() : this.buildFooter(ctx)));
+    col.appendChild(this.buildActiveListFooter(activeFooterCtx));
     return col;
   }
 
@@ -1929,6 +1941,12 @@ export class FinderApp {
       void this.createDocIn(ctx);
     });
     return footer;
+  }
+
+  /** 一栏内若已展开子分支，工具条跟随最深的可见列表；否则控制该栏主列表。 */
+  private buildActiveListFooter(ctx: ColumnCtx): HTMLElement {
+    if (ctx.virtual) return this.buildTagResultFooter(ctx);
+    return ctx.parentDoc ? this.buildFooter(ctx) : this.buildRootDocsFooter();
   }
 
   private buildList(ctx: ColumnCtx, items: DocItem[], level: number, pref = this.store.sortPref(ctx.key)): HTMLElement {

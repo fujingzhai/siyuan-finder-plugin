@@ -146,9 +146,10 @@ export function nextExpandedColumnLevel(
   currentLevel: number,
   selectedLevel: number,
   fromInlineTree: boolean,
-  hasChildren: boolean
+  hasChildren: boolean,
+  minimumLevel = 0
 ): number {
-  if (fromInlineTree) return hasChildren ? selectedLevel : Math.max(0, selectedLevel - 1);
+  if (fromInlineTree) return hasChildren ? selectedLevel : Math.max(minimumLevel, selectedLevel - 1);
   return Math.min(currentLevel, selectedLevel);
 }
 

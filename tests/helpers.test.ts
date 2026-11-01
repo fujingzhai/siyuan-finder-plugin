@@ -158,6 +158,16 @@ test("expand mode opens a new column only for an inline branch", () => {
   assert.equal(shouldShowInlineChildren(2, 2), true);
 });
 
+test("notebook documents keep leaf roots inline and open a column for parent roots", () => {
+  assert.equal(nextExpandedColumnLevel(-1, 0, true, false, -1), -1);
+  assert.equal(nextExpandedColumnLevel(-1, 0, true, true, -1), 0);
+  assert.equal(nextExpandedColumnLevel(0, 0, true, false, -1), -1);
+  assert.equal(nextExpandedColumnLevel(1, 1, true, false, -1), 0);
+  assert.equal(nextExpandedColumnLevel(0, 0, true, false), 0);
+  assert.equal(transitionColumnMode("single", 0, -1).expandedColumnLevel, -1);
+  assert.equal(transitionColumnMode("all", 1, -1).expandedColumnLevel, -1);
+});
+
 test("scrolling layout preserves the preview and never creates blank navigation space", () => {
   assert.equal(clampScrollablePreviewWidth(1600, 600, 500), 1000);
   assert.equal(clampScrollablePreviewWidth(1600, 1200, 500), 500);

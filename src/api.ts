@@ -15,8 +15,13 @@ function kernel<T>(url: string, data: Record<string, unknown>): Promise<T> {
 }
 
 export async function lsNotebooks(): Promise<NotebookInfo[]> {
-  const data = await kernel<{ notebooks: NotebookInfo[] }>("/api/notebook/lsNotebooks", {});
-  return (data.notebooks || []).filter((n) => !n.closed);
+  return (await getNotebookState()).notebooks;
+}
+
+/** 旧版内核没有 boxDocEnabled；缺失时保持纯容器行为。 */
+export async function getNotebookState(): Promise<{ notebooks: NotebookInfo[]; boxDocEnabled: boolean }> {
+  const data = await kernel<{ notebooks: NotebookInfo[]; boxDocEnabled?: boolean }>("/api/notebook/lsNotebooks", {});
+  return { notebooks: (data.notebooks || []).filter((n) => !n.closed), boxDocEnabled: data.boxDocEnabled === true };
 }
 
 interface RawFile {
@@ -72,10 +77,11 @@ function rowsToDocs(rows: RawDocRow[]): DocItem[] {
 function docSelect(where: string, order: string, limit: number): string {
   return `SELECT b.id, b.content, b.box, b.path, b.created, b.updated, b.ial,
     (SELECT COUNT(*) FROM blocks c
-      WHERE c.type = 'd' AND c.box = b.box
+      WHERE c.type = 'd' AND c.box = b.box AND c.id != c.box
+      AND ((b.id = b.box AND c.path NOT LIKE '/%/%') OR (b.id != b.box
       AND c.path LIKE substr(b.path, 1, length(b.path) - 3) || '/%'
       AND (length(c.path) - length(replace(c.path, '/', ''))) =
-          (length(b.path) - length(replace(b.path, '/', ''))) + 1
+          (length(b.path) - length(replace(b.path, '/', ''))) + 1))
     ) AS subFileCount
     FROM blocks b WHERE b.type = 'd' AND ${where} ${order} LIMIT ${Math.max(1, Math.min(5000, limit))}`;
 }
@@ -84,9 +90,9 @@ function docSelect(where: string, order: string, limit: number): string {
 export async function listDocs(notebook: string, path: string): Promise<DocItem[]> {
   const data = await kernel<{ files: RawFile[]; box: string }>("/api/filetree/listDocsByPath", {
     notebook,
-    path
+    path: path === `/${notebook}.sy` ? "/" : path
   });
-  return (data.files || []).map((f, i) => ({
+  return (data.files || []).filter((f) => f.id !== notebook).map((f, i) => ({
     id: f.id,
     title: f.name.replace(/\.sy$/, ""),
     icon: f.icon || "",
@@ -109,7 +115,7 @@ export async function listDocs(notebook: string, path: string): Promise<DocItem[
  * LIKE 走 SQLite 原生比较，吃不到这两个开关，简体关键词搜不到繁体标题。
  * 笔记本过滤只能用 paths，传 boxes 会被内核忽略。
  */
-export async function searchDocs(keyword: string, notebooks: string[], limit = 80): Promise<DocItem[]> {
+export async function searchDocs(keyword: string, notebooks: string[], limit = 80, boxDocEnabled = false): Promise<DocItem[]> {
   const query = keyword.trim();
   if (!query || !notebooks.length) return [];
   const data = await kernel<{ blocks?: { id: string }[] }>("/api/search/fullTextSearchBlock", {
@@ -123,7 +129,7 @@ export async function searchDocs(keyword: string, notebooks: string[], limit = 8
   const docs = await getDocsByIds((data.blocks || []).map((block) => block.id));
   // 内核已按相关度给出顺序，这里只把完全相同、以关键词开头的标题稳定地提前。
   const lower = query.toLowerCase();
-  return docs
+  return docs.filter((doc) => boxDocEnabled || doc.id !== doc.box)
     .map((doc, index) => {
       const title = doc.title.toLowerCase();
       const rank = title === lower ? 0 : title.startsWith(lower) ? 1 : 2;
@@ -154,11 +160,11 @@ export async function getDocTrail(doc: DocItem): Promise<DocItem[]> {
 }
 
 /** 显示笔记本内所有具有原生文档标签的文档；只查文档根块，不会混入正文标签。 */
-export async function listTaggedDocs(notebooks: string[]): Promise<DocItem[]> {
+export async function listTaggedDocs(notebooks: string[], boxDocEnabled = false): Promise<DocItem[]> {
   if (!notebooks.length) return [];
   const rows = await kernel<RawDocRow[]>("/api/query/sql", {
     stmt: docSelect(
-      `b.box IN (${notebooks.map(sqlText).join(", ")}) AND b.ial LIKE '% tags="%'`,
+      `b.box IN (${notebooks.map(sqlText).join(", ")}) AND b.ial LIKE '% tags="%'${boxDocEnabled ? "" : " AND b.id != b.box"}`,
       "ORDER BY b.updated DESC",
       5000
     )
@@ -185,7 +191,7 @@ export async function removeTag(label: string): Promise<void> {
 /** 一次查询全部笔记本的一级文档数量，避免访达模式为了显示计数而加载每个根列表。 */
 export async function countRootDocsByNotebook(): Promise<Map<string, number>> {
   const rows = await kernel<Array<{ box: string; count: number | string }>>("/api/query/sql", {
-    stmt: "SELECT box, COUNT(*) AS count FROM blocks WHERE type = 'd' AND path NOT LIKE '/%/%' GROUP BY box"
+    stmt: "SELECT box, COUNT(*) AS count FROM blocks WHERE type = 'd' AND id != box AND path NOT LIKE '/%/%' GROUP BY box"
   });
   return new Map((rows || []).map((row) => [row.box, Number(row.count) || 0]));
 }

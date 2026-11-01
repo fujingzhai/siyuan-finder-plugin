@@ -15,6 +15,9 @@ const TAB_TYPE = "finder_tab";
 
 interface FinderTabHost extends Custom {
   finderApp?: FinderApp;
+  init?: (this: FinderTabHost) => void;
+  update?: (this: FinderTabHost) => void;
+  destroy?: (this: FinderTabHost) => void;
 }
 
 const ICONS = `
@@ -123,23 +126,28 @@ export default class FinderPlugin extends Plugin {
       plugin.apps.add(app);
       app.mount();
     };
-    this.addTab({
-      type: TAB_TYPE,
-      init() {
-        mountTab(this as unknown as FinderTabHost);
+    const tabCallbacks = {
+      init(this: FinderTabHost) {
+        mountTab(this);
       },
       // 思源停用再启用插件时会保留已打开的自定义页签；主动重挂载，避免旧实例残留。
-      update() {
-        mountTab(this as unknown as FinderTabHost);
+      update(this: FinderTabHost) {
+        mountTab(this);
       },
-      destroy() {
-        const host = this as unknown as FinderTabHost;
+      destroy(this: FinderTabHost) {
+        const host = this;
         plugin.tabHosts.delete(host);
         const app = host.finderApp;
         if (app) plugin.apps.delete(app);
         app?.destroy();
       }
-    });
+    };
+    this.addTab({ type: TAB_TYPE, ...tabCallbacks });
+    // 新版热重载会保留 Custom 模型及其旧回调；接管原页签，避免继续使用旧插件实例。
+    for (const tab of this.openedPanelTabs()) {
+      Object.assign(tab, tabCallbacks);
+      mountTab(tab);
+    }
 
     this.addTopBar({
       icon: "iconSyFinder",
@@ -190,7 +198,7 @@ export default class FinderPlugin extends Plugin {
     const tabs = new Set<FinderTabHost>();
     this.tabHosts.forEach((tab) => tabs.add(tab));
     Object.values(this.getOpenedTab()).flat().forEach((tab) => {
-      if (tab.type === TAB_TYPE) tabs.add(tab as FinderTabHost);
+      if (tab.type === TAB_TYPE || tab.type === this.name + TAB_TYPE) tabs.add(tab as FinderTabHost);
     });
     return [...tabs];
   }

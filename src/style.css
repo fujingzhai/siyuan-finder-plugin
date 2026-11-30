@@ -744,8 +744,11 @@
   background: var(--b3-list-hover);
 }
 
-.zj-item--selected {
-  background: transparent;
+/* 保留父级路径的高亮，并与右侧正在预览的文档区分。 */
+.zj-item--selected,
+.zj-item--selected:hover {
+  background: color-mix(in srgb, var(--b3-theme-primary-lightest) 48%, transparent);
+  color: color-mix(in srgb, var(--b3-theme-primary) 75%, var(--b3-theme-on-background));
 }
 
 .zj-item--active {

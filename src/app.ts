@@ -489,10 +489,12 @@ export class FinderApp {
     this.chain.forEach((doc, index) => {
       if (this.childLists[index]) loaded.set(doc.id, this.childLists[index]);
     });
-    const nextOpen = new Set<string>();
+    // 以开始时的展开状态为准逐层核对；读取期间用户新展开或收起的行不受本次结果影响。
+    const snapshot = new Set(this.treeOpen);
+    const reached = new Set<string>();
     let frontier = this.treeRootItems()
       .map((doc) => ({ key: treeRowKey([doc.id]), doc }))
-      .filter(({ key, doc }) => doc.subFileCount > 0 && this.treeOpen.has(key));
+      .filter(({ key, doc }) => doc.subFileCount > 0 && snapshot.has(key));
     while (frontier.length) {
       const pending = [...new Map(frontier
         .filter(({ doc }) => !loaded.has(doc.id))
@@ -502,15 +504,18 @@ export class FinderApp {
       pending.forEach((doc, index) => loaded.set(doc.id, lists[index]));
       const next: Array<{ key: string; doc: DocItem }> = [];
       for (const { key, doc } of frontier) {
-        nextOpen.add(key);
+        reached.add(key);
         for (const child of loaded.get(doc.id) || []) {
           const childKey = `${key}/${child.id}`;
-          if (child.subFileCount > 0 && this.treeOpen.has(childKey)) next.push({ key: childKey, doc: child });
+          if (child.subFileCount > 0 && snapshot.has(childKey)) next.push({ key: childKey, doc: child });
         }
       }
       frontier = next;
     }
-    this.treeOpen = nextOpen;
+    // 只核对当前根列表下的分支；其他笔记本或标签下的展开状态（关闭自动收起时）留待回去时再用。
+    const rootIds = new Set(this.treeRootItems().map((doc) => doc.id));
+    const vanished = new Set([...snapshot].filter((key) => rootIds.has(key.split("/")[0]) && !reached.has(key)));
+    this.treeOpen = new Set([...this.treeOpen].filter((key) => !vanished.has(key)));
     loaded.forEach((children, id) => this.treeChildren.set(id, children));
     return true;
   }
@@ -632,7 +637,13 @@ export class FinderApp {
       this.chain[this.chain.length - 1]?.id,
       this.activeNotebook || undefined
     );
-    if (revealSelector) {
+    // 树形中同一文档可能在标签结果的不同分支各出现一次，按行键定位到当前路径上的那一行。
+    const treeTarget = revealSelection && this.chain.length
+      ? this.treeRowElement(treeRowKey(this.chain.map((doc) => doc.id)))
+      : null;
+    if (treeTarget) {
+      treeTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else if (revealSelector) {
       this.root.querySelector(revealSelector)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     if (revealSelection && this.selectedHeadingId) {
@@ -745,8 +756,12 @@ export class FinderApp {
       const stored = this.store.columnWidth(key);
       if (pane.classList.contains("zj-tree-col")) {
         this.setPaneWidth(pane, (stored || TREE_BASE_WIDTH) + this.paneWidthExtra(pane));
-      } else if (stored && !(this.treeMode() && pane.classList.contains("zj-preview"))) {
+      } else if (this.treeMode() && pane.classList.contains("zj-preview")) {
         // 树形模式由树形栏决定分界，预览只占剩余空间，才能随层级加深逐级收窄。
+        // 预览节点跨渲染复用，须清掉展开模式或拖动留下的内联宽度。
+        pane.style.removeProperty("width");
+        pane.style.removeProperty("flex-basis");
+      } else if (stored) {
         this.setPaneWidth(pane, stored);
       }
       if (pane.classList.contains("zj-root-pair")) this.bindRootPairWidth(pane);

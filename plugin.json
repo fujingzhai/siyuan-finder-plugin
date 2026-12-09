@@ -25,8 +25,8 @@
     "zh_CN": "访达"
   },
   "description": {
-    "default": "A Finder-style column browser for navigating and organizing SiYuan notebooks and documents, with a document preview at the right.",
-    "zh_CN": "思源笔记的分栏文件浏览器：以列视图方式浏览、整理笔记本与文档，右端附当前文档的预览面板。"
+    "default": "A Finder-style browser for navigating and organizing SiYuan notebooks and documents in columns or an in-place tree, with a document preview at the right.",
+    "zh_CN": "思源笔记的分栏文件浏览器：以列视图或树形方式浏览、整理笔记本与文档，右端附当前文档的预览面板。"
   },
   "readme": {
     "default": "README.md",
@@ -37,6 +37,8 @@
     "访达",
     "分栏",
     "columns",
+    "树形",
+    "tree",
     "文件浏览",
     "导航",
     "navigation",

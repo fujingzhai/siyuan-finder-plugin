@@ -19,6 +19,7 @@ MOCK = '''mw:() => {
   const beta = doc('beta', 'Beta', '/beta.sy', 1);
   const deep = doc('deep', 'Deep', '/alpha/deep.sy', 2);
   const lists = {
+    'nb2:/': [doc('other', 'Other notebook doc', '/other.sy', 0)],
     '/': [...leaves('head', '/', 40), alpha, beta, ...leaves('tail', '/', 40)],
     [alpha.path]: [deep, ...leaves('a', '/alpha/', 30)],
     [deep.path]: [doc('deepLeaf', 'Deep leaf', '/alpha/deep/deepLeaf.sy', 0), doc('deepOther', 'Deep other', '/alpha/deep/deepOther.sy', 0)],
@@ -40,9 +41,13 @@ MOCK = '''mw:() => {
       }
     },
     fetchPost(url, data, done) {
+      if (url === '/api/filetree/listDocsByPath' && window.slowListDocs) {
+        setTimeout(() => done({ code: 0, data: { files: lists[`${data.notebook}:${data.path}`] || lists[data.path] || [] } }), window.slowListDocs);
+        return;
+      }
       const endpoints = {
-        '/api/notebook/lsNotebooks': { notebooks: [{ id: 'nb', name: 'Notebook', icon: '' }] },
-        '/api/filetree/listDocsByPath': { files: lists[data.path] || [] },
+        '/api/notebook/lsNotebooks': { notebooks: [{ id: 'nb', name: 'Notebook', icon: '' }, { id: 'nb2', name: 'Second', icon: '' }] },
+        '/api/filetree/listDocsByPath': { files: lists[`${data.notebook}:${data.path}`] || lists[data.path] || [] },
         '/api/block/getDocInfo': { ial: {} },
         '/api/ref/getBacklink2': {},
         '/api/system/getConf': {},
@@ -80,7 +85,7 @@ def open_finder(page, settings):
     page.add_style_tag(path=dist / "index.css")
     page.evaluate(MOCK.replace("__SETTINGS__", json.dumps(settings)))
     page.add_script_tag(path=dist / "index.js")
-    page.evaluate('mw:() => new window.module.exports().onload()')
+    page.evaluate('mw:() => { window.finderPlugin = new window.module.exports(); window.finderPlugin.onload(); }')
     page.locator('.zj-tree-col .zj-item[data-id="alpha"]').wait_for()
 
 
@@ -119,6 +124,8 @@ with playwright_page() as page:
     assert abs(tree_width(page) - base_width - 16) < 1.5
     passed.append("父文档原地展开并预览，分界右移一层")
 
+    # 预览节点跨渲染复用；展开模式或拖动留下的内联宽度不得挤占树形栏的层级增量。
+    page.evaluate("mw:() => { const p = document.querySelector('.zj-preview'); p.style.width = p.style.flexBasis = '2000px'; }")
     before = top(page, "deep")
     row(page, "deep").click()
     row(page, "deepLeaf").wait_for()
@@ -126,7 +133,8 @@ with playwright_page() as page:
     assert abs(top(page, "deep") - before) < 1
     assert abs(tree_width(page) - base_width - 32) < 1.5
     assert "zj-item--selected" in row(page, "alpha").get_attribute("class")
-    passed.append("孙层同样原地展开，祖先保留浅色高亮")
+    assert page.evaluate("mw:() => document.querySelector('.zj-preview').style.flexBasis") == ""
+    passed.append("孙层同样原地展开，祖先保留浅色高亮，预览不残留旧宽度")
 
     row(page, "deepLeaf").click()
     wait_preview(page, "deepLeaf")
@@ -172,6 +180,23 @@ with playwright_page() as page:
     assert row(page, "deep").count() == 1
     assert active(page) == "beta"
     passed.append("关闭自动收起时各分支保持展开")
+
+    # 后台刷新逐层重读展开分支期间收起的分支，不得被刷新结果重新展开。
+    # 每次读子文档延迟 500ms：根列表 0–500，当前文档子级 500–1000，展开分支 1000–1500。
+    page.evaluate("mw:() => { window.slowListDocs = 500; [...window.finderPlugin.apps][0].refreshSoft(); }")
+    page.wait_for_timeout(1200)
+    page.locator('.zj-tree-col .zj-item[data-id="alpha"] .zj-tree-toggle').click()
+    page.wait_for_function('() => !document.querySelector(\'.zj-tree-col .zj-item[data-id="deep"]\')')
+    page.wait_for_timeout(1500)
+    assert row(page, "deep").count() == 0 and row(page, "betaChild").count() == 1
+    page.evaluate("mw:() => { window.slowListDocs = 0; }")
+    passed.append("后台刷新不覆盖读取期间的展开收起")
+
+    page.locator('.zj-nbcell[data-nb-id="nb2"]').click()
+    row(page, "other").wait_for()
+    page.locator('.zj-nbcell[data-nb-id="nb"]').click()
+    row(page, "betaChild").wait_for()
+    passed.append("关闭自动收起时，切换笔记本再回来仍保留原有展开")
 
     open_finder(page, {"columnMode": "single"})
     assert page.locator(".zj-tree-col").count() == 1

@@ -33,7 +33,7 @@ with playwright_page() as page:
           a.navigationSource = "tree";
           a.chain = []; a.childLists = []; a.selectedHeadingId = null;
           a.expandedColumnLevel = options.enabled ? -1 : 0;
-          a.singleColumnInsideNotebook = false; a.lastItemClick = null;
+          a.treeOpen = new Set(); a.lastItemClick = null;
           await a.fullRefresh();
         }''', {"mode": mode, "root": root_mode, "fit": fit, "enabled": enabled})
 
@@ -117,19 +117,34 @@ with playwright_page() as page:
         }''')
         passed.append("笔记本双击在原生编辑器打开")
 
-        for mode in ["all", "single"]:
-            configure(mode=mode)
-            page.evaluate('async id => {window.finderTest.activeNotebook=id; await window.finderTest.fullRefresh()}', nb)
-            click_doc(candidate["leaf"])
-            assert state()["level"] == -1 and state()["inline"] > 0
-            click_doc(candidate["parent"])
-            assert state()["level"] == 0
-            page.locator(".zj").press("ArrowLeft")
-            page.wait_for_function('() => !window.finderTest.chain.length')
-            preview(nb)
-            page.locator(".zj").press("ArrowRight")
-            page.wait_for_function('() => window.finderTest.chain.length === 1')
-            passed.append(f"{mode} 模式：叶子、父文档、左右方向键")
+        configure(mode="all")
+        page.evaluate('async id => {window.finderTest.activeNotebook=id; await window.finderTest.fullRefresh()}', nb)
+        click_doc(candidate["leaf"])
+        assert state()["level"] == -1 and state()["inline"] > 0
+        click_doc(candidate["parent"])
+        assert state()["level"] == 0
+        page.locator(".zj").press("ArrowLeft")
+        page.wait_for_function('() => !window.finderTest.chain.length')
+        preview(nb)
+        page.locator(".zj").press("ArrowRight")
+        page.wait_for_function('() => window.finderTest.chain.length === 1')
+        passed.append("all 模式：叶子、父文档、左右方向键")
+
+        # 树形模式：笔记本只作容器栏，一级文档在树形栏原地展开。
+        configure(mode="tree")
+        page.evaluate('async id => {window.finderTest.activeNotebook=id; await window.finderTest.fullRefresh()}', nb)
+        assert state()["inline"] == 0 and page.locator(".zj-tree-col").count() == 1
+        preview(nb)
+        click_doc(candidate["leaf"])
+        click_doc(candidate["parent"])
+        assert page.evaluate('id => window.finderTest.treeOpen.has(id)', candidate["parent"])
+        assert page.locator(f'.zj-tree-col .zj-item[data-tree-key^="{candidate["parent"]}/"]').count() > 0
+        page.locator(".zj").press("ArrowLeft")
+        page.wait_for_function('() => !window.finderTest.chain.length')
+        preview(nb)
+        page.locator(".zj").press("ArrowRight")
+        page.wait_for_function('() => window.finderTest.chain.length === 1')
+        passed.append("tree 模式：笔记本文档预览、原地展开、左右方向键")
 
         configure(root_mode="persistentRoots")
         assert page.locator(".zj-root-pair").count() == 1

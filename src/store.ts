@@ -16,6 +16,7 @@ const DEFAULT_DATA: StoreData = {
     autoOpen: true,
     rootMode: "finder",
     columnMode: "all",
+    autoCollapseSiblings: true,
     fitAllColumns: true,
     showHeadings: false,
     previewFontScale: "auto"
@@ -46,6 +47,7 @@ export class Store {
     const rawSettings = (raw.settings || {}) as Partial<Settings> & { columnLimit?: unknown };
     const settings = { ...DEFAULT_DATA.settings, ...rawSettings };
     settings.columnMode = normalizeColumnMode(rawSettings.columnMode, rawSettings.columnLimit);
+    settings.autoCollapseSiblings = rawSettings.autoCollapseSiblings !== false;
     settings.previewFontScale = typeof rawSettings.previewFontScale === "number"
       ? Math.min(100, Math.max(70, Math.round(rawSettings.previewFontScale)))
       : "auto";

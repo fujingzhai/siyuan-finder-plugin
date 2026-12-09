@@ -62,24 +62,6 @@
   background: var(--b3-list-hover);
 }
 
-.zj-crumb--home {
-  flex: 0 0 25px;
-  width: 25px;
-  height: 23px;
-  padding: 4px 5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.zj-crumb--home svg {
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linejoin: round;
-}
 
 .zj-crumb--current {
   color: var(--b3-theme-on-background);
@@ -428,11 +410,6 @@
   min-width: 0;
 }
 
-.zj-focus-width-rest {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 /* 关闭“整面板显示”后，左侧导航独立横向滚动，预览固定在右侧。 */
 .zj-columns--scroll .zj-nav-scroll {
   flex: 1 1 auto;
@@ -567,9 +544,13 @@
   width: 280px;
 }
 
-/* 聚焦模式无论处于哪一级，栏宽都保持稳定，正文不会随下钻左右跳动。 */
-.zj-focus-col {
-  width: 280px;
+/* 树形模式：栏宽由脚本按可见层级设定，层级变化时分界线平滑移动。 */
+.zj-tree-col {
+  width: 260px;
+}
+
+.zj-tree-col--gliding {
+  transition: width 0.18s ease, flex-basis 0.18s ease;
 }
 
 .zj-notebook-list {
@@ -760,7 +741,7 @@
   opacity: 0.4;
 }
 
-/* 聚焦模式：当前文档留在同级列表中，子文档在其下作一层树状展开。 */
+/* 展开模式：当前文档留在同级列表中，子文档在其下作一层树状展开。 */
 .zj-focus-children {
   margin: 0 4px 4px 22px;
   padding: 1px 0 1px 8px;
@@ -769,6 +750,61 @@
 
 .zj-item--tree-child {
   padding-left: calc(6px + var(--zj-tree-depth, 1) * 3px);
+}
+
+/* 树形模式：每深一层缩进一个箭头宽度，淡线标出各级祖先的位置。 */
+.zj-item--tree-row {
+  position: relative;
+  gap: 4px;
+  padding-left: calc(2px + var(--zj-tree-level, 0) * 16px);
+}
+
+.zj-item--tree-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: calc(var(--zj-tree-level, 0) * 16px);
+  background: repeating-linear-gradient(to right,
+    transparent 0 7.5px,
+    color-mix(in srgb, var(--b3-theme-on-surface-light) 22%, transparent) 7.5px 8.5px,
+    transparent 8.5px 16px);
+  pointer-events: none;
+}
+
+.zj-tree-toggle {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--b3-border-radius);
+  color: var(--b3-theme-on-surface-light);
+}
+
+.zj-tree-toggle:hover {
+  background: var(--b3-list-icon-hover);
+  color: var(--b3-theme-on-background);
+}
+
+.zj-tree-toggle svg {
+  width: 9px;
+  height: 9px;
+  fill: currentColor;
+}
+
+.zj-tree-toggle--open svg {
+  transform: rotate(90deg);
+}
+
+.zj-tree-toggle--empty {
+  pointer-events: none;
+}
+
+.zj-item--tree-row .zj-icon {
+  margin-right: 2px;
 }
 
 .zj-root-doc--tree-child {
@@ -1545,18 +1581,18 @@
   min-height: 72px;
 }
 
-.zj-settings-expand-options {
+.zj-settings-mode-options {
   display: grid;
   gap: 6px;
   margin-top: 9px;
 }
 
-.zj-settings-expand-options--disabled {
+.zj-settings-mode-options--disabled {
   opacity: 0.46;
   filter: saturate(0.35);
 }
 
-.zj-settings-expand-options--disabled .zj-settings-option {
+.zj-settings-mode-options--disabled .zj-settings-option {
   cursor: default;
 }
 

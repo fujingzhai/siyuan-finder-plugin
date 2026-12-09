@@ -110,35 +110,57 @@ export function moveIdToEnd(ids: string[], id: string): string[] {
   return [...ids.filter((value) => value !== id), id];
 }
 
-export type ColumnMode = "all" | "single";
+export type ColumnMode = "all" | "tree";
 
-/** 切换浏览模式时保留当前文档链，只调整新模式需要的可见层级状态。 */
-export function transitionColumnMode(
-  nextMode: ColumnMode,
-  chainLength: number,
-  expandedColumnLevel: number
-): { singleColumnInsideNotebook: boolean; expandedColumnLevel: number } {
-  return {
-    singleColumnInsideNotebook: nextMode === "single" && chainLength > 0,
-    expandedColumnLevel: Math.min(expandedColumnLevel, Math.max(0, chainLength - 1))
-  };
-}
-
-/** 兼容旧设置：已经移除的双栏聚焦回落为更稳定的展开模式。 */
+/** 兼容旧设置：已经移除的聚焦模式迁入树形模式，其余未知值回落为展开模式。 */
 export function normalizeColumnMode(value: unknown, _legacyLimit?: unknown): ColumnMode {
-  if (value === "single") return value;
-  if (value === "all") return "all";
+  if (value === "tree" || value === "single") return "tree";
   return "all";
 }
 
-/** 聚焦模式默认在当前选中文档所在层移动；显式浏览下一层由调用方覆盖。 */
-export function visibleDocumentLevel(
-  chainLength: number,
-  focusedLevel: number,
-  mode: ColumnMode
-): number {
-  if (mode !== "all") return Math.min(Math.max(0, focusedLevel), Math.max(0, chainLength - 1));
-  return chainLength - 1;
+/** 展开模式在已知文档链上应打开到哪一层主列表：父文档开出新栏，叶子留在上一栏。 */
+export function expandedLevelForChain(chainLength: number, tailHasChildren: boolean, minimumLevel = 0): number {
+  return Math.max(minimumLevel, chainLength - (tailHasChildren ? 1 : 2));
+}
+
+/** 树形行以从根列表起的 id 路径为键，同一文档出现在不同分支时互不干扰。 */
+export function treeRowKey(ids: string[]): string {
+  return ids.join("/");
+}
+
+/** 某一行及其全部祖先行的键；末行没有子文档时不必展开。 */
+export function treePathKeys(ids: string[], tailExpandable: boolean): string[] {
+  const count = tailExpandable ? ids.length : ids.length - 1;
+  return Array.from({ length: Math.max(0, count) }, (_, index) => treeRowKey(ids.slice(0, index + 1)));
+}
+
+function withoutBranch(open: Iterable<string>, key: string): Set<string> {
+  return new Set([...open].filter((item) => item !== key && !item.startsWith(`${key}/`)));
+}
+
+/**
+ * 选中树形中的一行：祖先保持展开，有子文档时就地展开本行。
+ * 自动收起同级分支时只保留这条路径，与访达分栏只显示当前路径一致。
+ */
+export function nextTreeOpenKeys(
+  open: Iterable<string>,
+  ids: string[],
+  expandable: boolean,
+  autoCollapse: boolean
+): Set<string> {
+  const path = treePathKeys(ids, expandable);
+  if (autoCollapse) return new Set(path);
+  return new Set([...open, ...path]);
+}
+
+/** 点击展开箭头：收起时连同其下层一并收起；展开时按设置决定是否收起同级分支。 */
+export function toggleTreeOpenKeys(open: Iterable<string>, ids: string[], autoCollapse: boolean): Set<string> {
+  const key = treeRowKey(ids);
+  const current = new Set(open);
+  if (current.has(key)) return withoutBranch(current, key);
+  if (autoCollapse) return new Set(treePathKeys(ids, true));
+  current.add(key);
+  return current;
 }
 
 /** 展开模式按“缩进子项是否还有后代”决定是否真的新增右栏。 */

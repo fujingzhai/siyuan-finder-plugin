@@ -8,7 +8,7 @@
       "https://fastly.jsdelivr.net/gh/fujingzhai/siyuan-finder-plugin@main/assets/sponsor-alipay.jpg"
     ]
   },
-  "version": "0.9.20",
+  "version": "0.10.0",
   "minAppVersion": "3.6.0",
   "backends": [
     "windows",

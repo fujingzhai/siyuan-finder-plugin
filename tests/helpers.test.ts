@@ -16,7 +16,9 @@ import {
   layoutContainsCustomTab,
   nativeDocumentTagsFromIAL,
   moveIdToEnd,
+  expandedLevelForChain,
   nextExpandedColumnLevel,
+  nextTreeOpenKeys,
   normalizeColumnMode,
   previewLoadDelay,
   previewFontScale,
@@ -26,8 +28,8 @@ import {
   shouldCreatePanel,
   shouldReplaceExistingPanel,
   shouldRefreshForWs,
-  transitionColumnMode,
-  visibleDocumentLevel,
+  toggleTreeOpenKeys,
+  treePathKeys,
   validateDocTitle
 } from "../src/helpers.ts";
 
@@ -114,32 +116,41 @@ test("dropping on a parent background moves the item to the end", () => {
   assert.deepEqual(moveIdToEnd(["a", "b"], "c"), ["a", "b", "c"]);
 });
 
-test("column modes migrate legacy settings and follow the visible focused level", () => {
+test("column modes migrate the removed focus mode into the tree mode", () => {
   assert.equal(normalizeColumnMode(undefined, 0), "all");
-  assert.equal(normalizeColumnMode(undefined, 1), "all");
   assert.equal(normalizeColumnMode(undefined, 2), "all");
-  assert.equal(normalizeColumnMode("single"), "single");
+  assert.equal(normalizeColumnMode("all"), "all");
+  assert.equal(normalizeColumnMode("single"), "tree");
+  assert.equal(normalizeColumnMode("tree"), "tree");
   assert.equal(normalizeColumnMode("double"), "all");
   assert.equal(normalizeColumnMode("invalid"), "all");
-  assert.equal(visibleDocumentLevel(0, 0, "single"), 0);
-  assert.equal(visibleDocumentLevel(2, 2, "single"), 1);
-  assert.equal(visibleDocumentLevel(5, 3, "single"), 3);
-  assert.equal(visibleDocumentLevel(2, 2, "all"), 1);
 });
 
-test("switching browse modes preserves the current document depth", () => {
-  assert.deepEqual(transitionColumnMode("single", 5, 2), {
-    singleColumnInsideNotebook: true,
-    expandedColumnLevel: 2
-  });
-  assert.deepEqual(transitionColumnMode("all", 5, 3), {
-    singleColumnInsideNotebook: false,
-    expandedColumnLevel: 3
-  });
-  assert.deepEqual(transitionColumnMode("single", 0, 0), {
-    singleColumnInsideNotebook: false,
-    expandedColumnLevel: 0
-  });
+test("switching into expand mode opens columns down to the current document", () => {
+  assert.equal(expandedLevelForChain(0, false), 0);
+  assert.equal(expandedLevelForChain(3, true), 2);
+  assert.equal(expandedLevelForChain(3, false), 1);
+  assert.equal(expandedLevelForChain(1, false, -1), -1);
+  assert.equal(expandedLevelForChain(0, false, -1), -1);
+});
+
+test("tree rows keep only the current path open when siblings auto-collapse", () => {
+  assert.deepEqual(treePathKeys(["a", "b", "c"], true), ["a", "a/b", "a/b/c"]);
+  assert.deepEqual(treePathKeys(["a", "b", "c"], false), ["a", "a/b"]);
+  assert.deepEqual(treePathKeys(["a"], false), []);
+  const open = new Set(["a", "a/b", "a/b/x", "c"]);
+  assert.deepEqual([...nextTreeOpenKeys(open, ["a", "d"], true, true)], ["a", "a/d"]);
+  assert.deepEqual([...nextTreeOpenKeys(open, ["a"], true, true)], ["a"]);
+  assert.deepEqual([...nextTreeOpenKeys(open, ["a", "d"], false, false)].sort(), ["a", "a/b", "a/b/x", "c"]);
+  assert.deepEqual([...nextTreeOpenKeys(open, ["a", "d"], true, false)].sort(), ["a", "a/b", "a/b/x", "a/d", "c"]);
+});
+
+test("tree toggles collapse a whole branch and respect sibling auto-collapse", () => {
+  const open = new Set(["a", "a/b", "a/b/x", "c"]);
+  assert.deepEqual([...toggleTreeOpenKeys(open, ["a", "b"], true)].sort(), ["a", "c"]);
+  assert.deepEqual([...toggleTreeOpenKeys(open, ["a", "e"], true)], ["a", "a/e"]);
+  assert.deepEqual([...toggleTreeOpenKeys(open, ["a", "e"], false)].sort(), ["a", "a/b", "a/b/x", "a/e", "c"]);
+  assert.deepEqual([...toggleTreeOpenKeys(["ab", "a"], ["a"], false)], ["ab"]);
 });
 
 test("splitter preserves the pair width and clamps both sides", () => {
@@ -164,8 +175,6 @@ test("notebook documents keep leaf roots inline and open a column for parent roo
   assert.equal(nextExpandedColumnLevel(0, 0, true, false, -1), -1);
   assert.equal(nextExpandedColumnLevel(1, 1, true, false, -1), 0);
   assert.equal(nextExpandedColumnLevel(0, 0, true, false), 0);
-  assert.equal(transitionColumnMode("single", 0, -1).expandedColumnLevel, -1);
-  assert.equal(transitionColumnMode("all", 1, -1).expandedColumnLevel, -1);
 });
 
 test("scrolling layout preserves the preview and never creates blank navigation space", () => {

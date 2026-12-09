@@ -11,6 +11,7 @@ import { assignTagsDialog, editTagDialog, openSettingsDialog, pickMoveTarget, TA
 import {
   clampScrollablePreviewWidth,
   defaultHeadingPaneWidth,
+  expandedLevelForChain,
   headingAncestorIds,
   headingSectionBounds,
   headingTreeDepths,
@@ -22,14 +23,16 @@ import {
   isTagShortcut,
   moveIdToEnd,
   nextExpandedColumnLevel,
+  nextTreeOpenKeys,
   previewLoadDelay,
   previewFontScale,
   resizePair,
   selectionRevealSelector,
   shouldShowInlineChildren,
-  transitionColumnMode,
-  validateDocTitle,
-  visibleDocumentLevel
+  toggleTreeOpenKeys,
+  treePathKeys,
+  treeRowKey,
+  validateDocTitle
 } from "./helpers";
 
 /** 一个文档列（或第二栏分区）的父级上下文 */
@@ -60,6 +63,10 @@ const TAG_DOC_SORTS: SortBy[] = [
 ];
 
 const ROOT_GRID_SCROLL_KEY = "__root_grid__";
+
+/** 树形模式每深一层的缩进；栏宽按同一步长右移，标题可用宽度保持不变。 */
+const TREE_INDENT = 16;
+const TREE_BASE_WIDTH = 260;
 
 export class FinderApp {
   private app: App;
@@ -107,10 +114,14 @@ export class FinderApp {
   private searchSeq = 0;
 
   private dragging: DragPayload | null = null;
-  /** 栏位被聚焦窗口暂时隐藏后，仍保留各自的纵向滚动位置。 */
+  /** 栏位重绘或暂时隐藏后，仍保留各自的纵向滚动位置。 */
   private columnScrollTops = new Map<string, number>();
-  /** 聚焦模式是否已经从笔记本列表进入当前笔记本。 */
-  private singleColumnInsideNotebook = false;
+  /** 树形模式中展开的行（键为从根列表起的 id 路径）。 */
+  private treeOpen = new Set<string>();
+  /** 树形模式读取过的子文档，键为父文档 id；收起后保留，再次展开可立即显示。 */
+  private treeChildren = new Map<string, DocItem[]>();
+  /** 树形重绘后把被操作的行留在原来的屏幕位置；上方分支收起时尽量以滚动抵消。 */
+  private treeScrollAnchor: { key: string; top: number } | null = null;
   /** 展开模式当前已经打开到哪一层主列表；每栏同时预展下一层子文档。 */
   private expandedColumnLevel = 0;
   /** 横向导航模式保留用户位置；只有新增栏位时才自动追到最右侧。 */
@@ -296,14 +307,18 @@ export class FinderApp {
     return this.store.data.settings.rootMode === "finder";
   }
 
-  private columnMode(): "all" | "single" {
+  private columnMode(): "all" | "tree" {
     return this.store.data.settings.columnMode;
   }
 
-  /** -1 表示根文档仍缩进显示在笔记本栏中；常驻一级笔记模式继续保留双栏。 */
+  private treeMode(): boolean {
+    return this.columnMode() === "tree";
+  }
+
+  /** -1 表示根文档仍缩进显示在笔记本栏中；常驻一级笔记模式与树形模式不使用这一层。 */
   private minimumDocumentLevel(): number {
     return this.boxDocEnabled && this.navigationSource === "tree"
-      && (this.columnMode() === "single" || this.finderMode()) ? -1 : 0;
+      && !this.treeMode() && this.finderMode() ? -1 : 0;
   }
 
   private currentDocument(): DocItem | undefined {
@@ -366,9 +381,11 @@ export class FinderApp {
       this.boxDocEnabled = notebookState.boxDocEnabled;
       this.notebooks = notebookState.notebooks;
       if (changedBoxDoc) {
-        this.expandedColumnLevel = Math.max(this.minimumDocumentLevel(),
-          this.chain.length - (this.chain.at(-1)?.subFileCount ? 1 : 2));
-        if (this.boxDocEnabled && !this.chain.length) this.singleColumnInsideNotebook = false;
+        this.expandedColumnLevel = expandedLevelForChain(
+          this.chain.length,
+          !!this.chain.at(-1)?.subFileCount,
+          this.minimumDocumentLevel()
+        );
       }
       this.rootCounts = rootCounts;
       const shown = this.shownNotebooks();
@@ -380,8 +397,8 @@ export class FinderApp {
           : (shown[0]?.id ?? null);
       }
 
-      // 常驻一级笔记模式需要全部根列表；访达模式只读当前笔记本，避免十几个笔记本时无谓加载。
-      const loadTargets = this.finderMode()
+      // 常驻一级笔记模式需要全部根列表；访达与树形模式只读当前笔记本，避免十几个笔记本时无谓加载。
+      const loadTargets = this.finderMode() || this.treeMode()
         ? shown.filter((nb) => nb.id === this.activeNotebook)
         : shown;
       const [lists, taggedDocs, notebookDocs] = await Promise.all([
@@ -444,6 +461,7 @@ export class FinderApp {
         Math.max(this.minimumDocumentLevel(), this.expandedColumnLevel),
         Math.max(this.minimumDocumentLevel(), this.chain.length - 1)
       );
+      if (this.treeMode() && !(await this.reloadTreeBranches(seq))) return;
       const tail = this.currentDocument();
       if (this.store.data.settings.showHeadings && tail) {
         const headings = await api.listHeadings(tail.id).catch(() => []);
@@ -462,12 +480,54 @@ export class FinderApp {
     }
   }
 
+  /**
+   * 树形模式的后台刷新：沿仍然存在的展开行逐层重读子文档，消失的分支随之收起。
+   * 返回 false 表示期间已有更新的加载请求，调用方应放弃本次结果。
+   */
+  private async reloadTreeBranches(seq: number): Promise<boolean> {
+    const loaded = new Map<string, DocItem[]>();
+    this.chain.forEach((doc, index) => {
+      if (this.childLists[index]) loaded.set(doc.id, this.childLists[index]);
+    });
+    const nextOpen = new Set<string>();
+    let frontier = this.treeRootItems()
+      .map((doc) => ({ key: treeRowKey([doc.id]), doc }))
+      .filter(({ key, doc }) => doc.subFileCount > 0 && this.treeOpen.has(key));
+    while (frontier.length) {
+      const pending = [...new Map(frontier
+        .filter(({ doc }) => !loaded.has(doc.id))
+        .map(({ doc }) => [doc.id, doc])).values()];
+      const lists = await Promise.all(pending.map((doc) => api.listDocs(doc.box, doc.path).catch(() => [])));
+      if (seq !== this.loadSeq || this.destroyed) return false;
+      pending.forEach((doc, index) => loaded.set(doc.id, lists[index]));
+      const next: Array<{ key: string; doc: DocItem }> = [];
+      for (const { key, doc } of frontier) {
+        nextOpen.add(key);
+        for (const child of loaded.get(doc.id) || []) {
+          const childKey = `${key}/${child.id}`;
+          if (child.subFileCount > 0 && this.treeOpen.has(childKey)) next.push({ key: childKey, doc: child });
+        }
+      }
+      frontier = next;
+    }
+    this.treeOpen = nextOpen;
+    loaded.forEach((children, id) => this.treeChildren.set(id, children));
+    return true;
+  }
+
+  /** 树形栏的根列表：当前笔记本的一级文档，或当前标签下的文档。 */
+  private treeRootItems(): DocItem[] {
+    if (this.navigationSource === "tags") return this.activeTagId ? this.tagDocs : [];
+    return this.activeNotebook ? this.rootLists.get(this.activeNotebook) || [] : [];
+  }
+
   private reconcileNativeTree(): void {
     const docs = [
       ...[...this.rootLists.values()].flat(),
       ...this.taggedDocs,
       ...this.chain,
-      ...this.childLists.flat()
+      ...this.childLists.flat(),
+      ...[...this.treeChildren.values()].flat()
     ];
     reconcileNativeTreeIcons(this.notebooks, docs.filter((doc) => doc.id !== doc.box));
   }
@@ -494,6 +554,7 @@ export class FinderApp {
     });
     const oldNavigation = this.root.querySelector<HTMLElement>(".zj-nav-scroll");
     if (oldNavigation) this.navigationScrollLeft = oldNavigation.scrollLeft;
+    const previousTreeWidth = Number.parseFloat(this.root.querySelector<HTMLElement>(".zj-tree-col")?.style.width || "");
     this.root.innerHTML = "";
     this.root.appendChild(this.buildToolbar());
 
@@ -504,8 +565,8 @@ export class FinderApp {
     if (this.navigationSource === "tags") {
       navigationPanes.push(this.buildTagColumn());
       if (this.activeTagId) {
-        if (mode === "single") {
-          navigationPanes.push(this.buildFocusDocsColumn());
+        if (mode === "tree") {
+          navigationPanes.push(this.buildTreeDocsColumn());
         } else {
           navigationPanes.push(this.buildExpandDocsColumn(0));
           for (let level = 1; level <= this.expandedColumnLevel; level++) {
@@ -514,16 +575,9 @@ export class FinderApp {
           }
         }
       }
-    } else if (mode === "single") {
-      if (this.expandedColumnLevel < 0 || (!this.singleColumnInsideNotebook && this.chain.length === 0)) {
-        const column = this.buildNotebookColumn();
-        column.classList.add("zj-focus-col");
-        // 聚焦首页与进入笔记本后的文档栏共用同一栏宽。
-        column.dataset.widthRole = "focus-documents";
-        navigationPanes.push(column);
-      } else {
-        navigationPanes.push(this.buildFocusDocsColumn());
-      }
+    } else if (mode === "tree") {
+      navigationPanes.push(this.buildNotebookColumn());
+      navigationPanes.push(this.buildTreeDocsColumn());
     } else if (this.finderMode()) {
       navigationPanes.push(this.buildNotebookColumn());
       if (this.expandedColumnLevel >= 0) navigationPanes.push(this.buildExpandDocsColumn(0));
@@ -559,19 +613,18 @@ export class FinderApp {
     } else {
       this.resetPreview();
       navigationPanes.forEach((pane) => columns.appendChild(pane));
-      const standaloneFocus = mode === "single"
-        && navigationPanes.length === 1
-        && navigationPanes[0].classList.contains("zj-focus-col");
-      if (standaloneFocus) this.bindStandaloneFocusWidth(columns, navigationPanes[0]);
-      else this.bindColumnWidths(columns);
+      this.bindColumnWidths(columns);
       this.navigationPaneCount = navigationPanes.length;
     }
     this.root.appendChild(columns);
+    const treeColumn = columns.querySelector<HTMLElement>(".zj-tree-col");
+    if (treeColumn) this.glideTreeWidth(treeColumn, previousTreeWidth);
 
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
       const st = this.columnScrollTops.get(el.dataset.scrollKey!);
       if (st !== undefined) el.scrollTop = st;
     });
+    this.applyTreeScrollAnchor();
     // 仅首次打开和方向键导航需要主动追随选中项。后台 ws 刷新必须尊重刚恢复的 scrollTop，
     // 否则长列表滚离当前选中项后，会被这里的 scrollIntoView 强行拉回顶部。
     const revealSelector = selectionRevealSelector(
@@ -641,6 +694,24 @@ export class FinderApp {
     pane.style.flexBasis = `${Math.round(width)}px`;
   }
 
+  /** 树形栏随可见层级加深而增加的宽度；记忆的栏宽不含这一部分。 */
+  private paneWidthExtra(pane: HTMLElement): number {
+    return Number(pane.dataset.widthExtra || 0);
+  }
+
+  /** 层级变化时让分界线平滑移到新位置，预览随之渐变收窄或放宽。 */
+  private glideTreeWidth(pane: HTMLElement, previous: number): void {
+    const target = Number.parseFloat(pane.style.width);
+    if (!Number.isFinite(previous) || !Number.isFinite(target) || Math.abs(previous - target) < 1) return;
+    this.setPaneWidth(pane, previous);
+    void pane.offsetWidth;
+    pane.classList.add("zj-tree-col--gliding");
+    this.setPaneWidth(pane, target);
+    const done = () => pane.classList.remove("zj-tree-col--gliding");
+    pane.addEventListener("transitionend", done, { once: true });
+    window.setTimeout(done, 300);
+  }
+
   private beginWidthResize(finish: () => void): void {
     this.resizeCleanup?.();
     this.widthResizing = true;
@@ -653,55 +724,6 @@ export class FinderApp {
     this.widthResizing = false;
     this.resizeCleanup = null;
     if (this.softRefreshPending) this.onFocusOut();
-  }
-
-  /** 聚焦首页没有预览面板，也保留一条可拖分界线，并与进入笔记本后的栏宽共用记忆。 */
-  private bindStandaloneFocusWidth(columns: HTMLElement, pane: HTMLElement): void {
-    const key = this.paneWidthKey(pane, 1);
-    pane.dataset.widthKey = key;
-    this.setPaneWidth(pane, this.store.columnWidth(key) || 280);
-    pane.style.flexGrow = "0";
-    pane.style.flexShrink = "0";
-
-    const handle = document.createElement("div");
-    handle.className = "zj-col-resizer";
-    handle.title = "拖动调整栏宽；双击恢复默认";
-    const rest = document.createElement("div");
-    rest.className = "zj-focus-width-rest";
-    columns.append(handle, rest);
-
-    handle.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const startX = event.clientX;
-      const startWidth = pane.getBoundingClientRect().width;
-      const move = (moveEvent: PointerEvent) => {
-        const available = columns.getBoundingClientRect().width;
-        const max = Math.max(140, Math.min(560, available - 80));
-        this.setPaneWidth(pane, Math.min(max, Math.max(140, startWidth + moveEvent.clientX - startX)));
-      };
-      const finish = () => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", finish);
-        window.removeEventListener("pointercancel", finish);
-        window.removeEventListener("blur", finish);
-        this.store.setColumnWidth(key, pane.getBoundingClientRect().width);
-        this.endWidthResize();
-      };
-      this.beginWidthResize(finish);
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", finish, { once: true });
-      window.addEventListener("pointercancel", finish, { once: true });
-      window.addEventListener("blur", finish, { once: true });
-    });
-    handle.addEventListener("dblclick", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      this.resizeCleanup?.();
-      this.store.clearColumnWidth(key);
-      this.setPaneWidth(pane, 280);
-    });
   }
 
   /** 每条可见分栏线都可拖动；栏宽按模式、栏位角色和预览层级分别持久化。 */
@@ -721,7 +743,12 @@ export class FinderApp {
       const key = this.paneWidthKey(pane, paneCount);
       pane.dataset.widthKey = key;
       const stored = this.store.columnWidth(key);
-      if (stored) this.setPaneWidth(pane, stored);
+      if (pane.classList.contains("zj-tree-col")) {
+        this.setPaneWidth(pane, (stored || TREE_BASE_WIDTH) + this.paneWidthExtra(pane));
+      } else if (stored && !(this.treeMode() && pane.classList.contains("zj-preview"))) {
+        // 树形模式由树形栏决定分界，预览只占剩余空间，才能随层级加深逐级收窄。
+        this.setPaneWidth(pane, stored);
+      }
       if (pane.classList.contains("zj-root-pair")) this.bindRootPairWidth(pane);
     });
 
@@ -762,7 +789,10 @@ export class FinderApp {
           window.removeEventListener("pointercancel", finish);
           window.removeEventListener("blur", finish);
           this.store.setColumnWidths(panes.flatMap((pane) => pane.dataset.widthKey
-            ? [[pane.dataset.widthKey, pane.getBoundingClientRect().width] as [string, number]]
+            ? [[
+              pane.dataset.widthKey,
+              Math.max(this.paneMinWidth(pane), pane.getBoundingClientRect().width - this.paneWidthExtra(pane))
+            ] as [string, number]]
             : []));
           // 只在拖动期间冻结宽度。结束后导航栏恢复可收缩，预览栏恢复 flex-grow，吞掉全部剩余空间。
           panes.forEach((pane) => {
@@ -955,11 +985,6 @@ export class FinderApp {
           `<button type="button" class="zj-crumb${index === realTrail.length - 1 && !this.selectedHeadingId ? " zj-crumb--current" : ""}" data-tag-doc-id="${doc.id}" title="${this.chain.some((item) => item.id === doc.id) ? "定位到此层级" : "在普通模式中定位"}">${escapeHTML(doc.title)}</button>`
         ));
       }
-    } else if (this.columnMode() === "single") {
-      parts.push(`<button type="button" class="zj-crumb zj-crumb--home${!this.singleColumnInsideNotebook && this.chain.length === 0 ? " zj-crumb--current" : ""}" data-crumb-level="-2" title="返回首页" aria-label="返回笔记本首页"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10.8 12 3l9 7.8v9.7a.5.5 0 0 1-.5.5h-5.8v-6.2H9.3V21H3.5a.5.5 0 0 1-.5-.5z"></path></svg></button>`);
-      if (nb && (this.singleColumnInsideNotebook || this.chain.length > 0)) {
-        parts.push(`<button type="button" class="zj-crumb${this.chain.length === 0 ? " zj-crumb--current" : ""}" data-crumb-level="-1" title="返回笔记本根部">${escapeHTML(nb.name)}</button>`);
-      }
     } else if (nb) {
       parts.push(`<button type="button" class="zj-crumb" data-crumb-level="-1" title="返回笔记本根部">${escapeHTML(nb.name)}</button>`);
     }
@@ -1124,20 +1149,9 @@ export class FinderApp {
     this.render();
   }
 
-  /** 面包屑既是层级提示，也是聚焦/栏位窗口模式下的返回导航。 */
+  /** 面包屑既是层级提示，也是返回任意祖先层级的导航。 */
   private navigateBreadcrumb(level: number): void {
     this.cancelPendingSoftRefresh();
-    if (level < -1) {
-      this.selectionSeq += 1;
-      this.chain = [];
-      this.childLists = [];
-      this.singleColumnInsideNotebook = false;
-      this.expandedColumnLevel = this.minimumDocumentLevel();
-      this.selectedHeadingId = null;
-      this.resetPreview();
-      this.render(true);
-      return;
-    }
     if (level < 0) {
       if (this.activeNotebook) this.locateNotebook(this.activeNotebook, true);
       return;
@@ -1148,6 +1162,10 @@ export class FinderApp {
         this.selectedHeadingId = null;
         this.render(true);
       }
+      return;
+    }
+    if (this.treeMode()) {
+      void this.selectTreeItem(this.chain.slice(0, level), this.chain[level], true);
       return;
     }
     this.selectionSeq += 1;
@@ -1349,6 +1367,7 @@ export class FinderApp {
     this.tagBaseTrail = [];
     this.selectedHeadingId = null;
     this.expandedColumnLevel = 0;
+    this.collapseTreeForNewPlace();
     this.resetPreview();
     this.tagDocs = this.docsForTag(tagId);
     this.render(true);
@@ -1361,6 +1380,7 @@ export class FinderApp {
     this.tagBaseTrail = [];
     this.selectedHeadingId = null;
     this.expandedColumnLevel = 0;
+    this.collapseTreeForNewPlace();
     this.resetPreview();
     this.render(true);
   }
@@ -1397,7 +1417,7 @@ export class FinderApp {
     this.tagBaseTrail = [];
     this.selectedHeadingId = null;
     this.expandedColumnLevel = 0;
-    this.singleColumnInsideNotebook = false;
+    this.collapseTreeForNewPlace();
     this.resetPreview();
     this.render(true);
   };
@@ -1421,8 +1441,15 @@ export class FinderApp {
       this.chain = trail.length ? trail : [doc];
       this.childLists = [];
       this.selectedHeadingId = null;
-      this.expandedColumnLevel = Math.max(this.minimumDocumentLevel(), this.chain.length - (doc.subFileCount > 0 ? 1 : 2));
-      this.singleColumnInsideNotebook = this.columnMode() === "single";
+      this.expandedColumnLevel = expandedLevelForChain(this.chain.length, doc.subFileCount > 0, this.minimumDocumentLevel());
+      if (this.treeMode()) {
+        this.treeOpen = nextTreeOpenKeys(
+          this.treeOpen,
+          this.chain.map((item) => item.id),
+          doc.subFileCount > 0,
+          this.store.data.settings.autoCollapseSiblings
+        );
+      }
       await this.fullRefresh(true);
     } catch (error) {
       if (seq === this.selectionSeq) showMessage(`定位文档失败：${(error as Error).message}`, 6000, "error");
@@ -1450,7 +1477,7 @@ export class FinderApp {
       const cell = this.buildNotebookCell(ctx, nb, count);
       cell.classList.add("zj-nbcell--finder");
       list.appendChild(cell);
-      if (this.boxDocEnabled && this.expandedColumnLevel < 0 && nb.id === this.activeNotebook) {
+      if (this.boxDocEnabled && !this.treeMode() && this.expandedColumnLevel < 0 && nb.id === this.activeNotebook) {
         const branch = document.createElement("div");
         branch.className = "zj-focus-children zj-expand-children";
         const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
@@ -1462,7 +1489,7 @@ export class FinderApp {
     }
     col.appendChild(list);
     // 同栏展开的根文档沿用根文档排序和新建入口；笔记本管理仍可从右键进入。
-    col.appendChild(this.boxDocEnabled && this.expandedColumnLevel < 0 && this.activeNotebook
+    col.appendChild(this.boxDocEnabled && !this.treeMode() && this.expandedColumnLevel < 0 && this.activeNotebook
       ? this.buildRootDocsFooter() : this.buildNotebookFooter());
     return col;
   }
@@ -1829,18 +1856,17 @@ export class FinderApp {
   }
 
   /**
-   * 聚焦模式只占一栏：主列表保留当前文档的同级项，当前项的直接子文档在其下缩进展开。
-   * 进入子文档后，新的同级集合接替主列表；更早层级交给面包屑导航。
+   * 树形模式：全部层级在同一栏原地展开，点击的行始终留在原处，只有下方的行让位。
+   * 栏宽按可见的最深层级逐级右移，预览随之收窄；记忆的栏宽只是零层时的基准。
    */
-  private buildFocusDocsColumn(): HTMLElement {
+  private buildTreeDocsColumn(): HTMLElement {
     const col = document.createElement("div");
-    col.className = "zj-col zj-focus-col";
-    col.dataset.widthRole = "focus-documents";
-    const level = Math.min(this.expandedColumnLevel, Math.max(0, this.chain.length - 1));
-    const ctx = this.contextAtLevel(level);
+    col.className = "zj-col zj-tree-col";
+    col.dataset.widthRole = "tree-documents";
+    const ctx = this.contextAtLevel(0);
     const list = document.createElement("div");
-    list.className = "zj-list zj-focus-tree";
-    list.dataset.scrollKey = `__focus_${ctx?.key || "empty"}__`;
+    list.className = "zj-list zj-doc-tree";
+    list.dataset.scrollKey = `__tree_${ctx?.key || "empty"}__`;
     if (!ctx) {
       list.innerHTML = `<div class="zj-empty">（未选择笔记本）</div>`;
       col.appendChild(list);
@@ -1848,28 +1874,146 @@ export class FinderApp {
       return col;
     }
 
-    const items = sortItems(ctx.virtual ? this.tagDocs : this.itemsOf(ctx), this.prefFor(ctx));
-    if (!items.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
-    const selected = this.chain[level];
-    let activeFooterCtx = ctx;
-    for (const item of items) {
-      const expanded = !!selected && selected.id === item.id && !!this.childLists[level]?.length;
-      list.appendChild(this.buildItem(ctx, item, level, { expanded }));
-      if (!expanded) continue;
-      const childCtx: ColumnCtx = { key: item.id, box: item.box, parentDoc: item, title: item.title };
-      activeFooterCtx = childCtx;
-      const children = sortItems(this.childLists[level], this.store.sortPref(item.id));
-      const branch = document.createElement("div");
-      branch.className = "zj-focus-children";
-      for (const child of children) {
-        branch.appendChild(this.buildItem(childCtx, child, level + 1, { treeDepth: 1 }));
+    const roots = sortItems(ctx.virtual ? this.tagDocs : this.itemsOf(ctx), this.prefFor(ctx));
+    if (!roots.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
+    let deepest = 0;
+    const appendRows = (parentCtx: ColumnCtx, items: DocItem[], trail: DocItem[]) => {
+      const depth = trail.length;
+      for (const item of items) {
+        const key = treeRowKey([...trail.map((doc) => doc.id), item.id]);
+        const expanded = item.subFileCount > 0 && this.treeOpen.has(key);
+        deepest = Math.max(deepest, depth);
+        list.appendChild(this.buildItem(parentCtx, item, depth, { tree: { trail, key, expanded } }));
+        const children = expanded ? this.treeChildren.get(item.id) : undefined;
+        if (!children) continue;
+        const childCtx: ColumnCtx = { key: item.id, box: item.box, parentDoc: item, title: item.title };
+        appendRows(childCtx, sortItems(children, this.store.sortPref(item.id)), [...trail, item]);
       }
-      list.appendChild(branch);
-    }
+    };
+    appendRows(ctx, roots, []);
+    col.dataset.widthExtra = String(deepest * TREE_INDENT);
     if (!ctx.virtual) this.bindDropTarget(list, ctx, null);
     col.appendChild(list);
-    col.appendChild(this.buildActiveListFooter(activeFooterCtx));
+    col.appendChild(this.buildActiveListFooter(this.treeFooterContext(ctx)));
     return col;
+  }
+
+  /** 底部排序与新建作用于当前路径上最深的可见列表：展开的当前文档的子文档，否则是它的同级。 */
+  private treeFooterContext(root: ColumnCtx): ColumnCtx {
+    if (!this.chain.length) return root;
+    const ids = this.chain.map((doc) => doc.id);
+    let visible = 0;
+    while (visible < this.chain.length - 1 && this.treeOpen.has(treeRowKey(ids.slice(0, visible + 1)))) visible += 1;
+    const ctxOf = (doc: DocItem): ColumnCtx => ({ key: doc.id, box: doc.box, parentDoc: doc, title: doc.title });
+    const member = this.chain[visible];
+    if (visible === this.chain.length - 1 && member.subFileCount > 0 && this.treeOpen.has(treeRowKey(ids))) {
+      return ctxOf(member);
+    }
+    return visible > 0 ? ctxOf(this.chain[visible - 1]) : root;
+  }
+
+  /** 换到别的笔记本或标签时，按访达习惯收起原来的展开路径；关闭自动收起时保留。 */
+  private collapseTreeForNewPlace(): void {
+    if (this.store.data.settings.autoCollapseSiblings) this.treeOpen.clear();
+  }
+
+  private treeRowElement(key: string): HTMLElement | null {
+    return Array.from(this.root.querySelectorAll<HTMLElement>(".zj-doc-tree .zj-item[data-tree-key]"))
+      .find((row) => row.dataset.treeKey === key) || null;
+  }
+
+  private captureTreeAnchor(key: string): void {
+    const row = this.treeRowElement(key);
+    this.treeScrollAnchor = row ? { key, top: row.getBoundingClientRect().top } : null;
+  }
+
+  /** 上方分支收起后，用滚动抵消位移，让刚点的行留在原来的屏幕位置；滚到顶时才不得不上移。 */
+  private applyTreeScrollAnchor(): void {
+    const anchor = this.treeScrollAnchor;
+    this.treeScrollAnchor = null;
+    if (!anchor) return;
+    const row = this.treeRowElement(anchor.key);
+    const list = row?.closest<HTMLElement>(".zj-doc-tree");
+    if (!row || !list) return;
+    const shift = row.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(shift) < 1) return;
+    list.scrollTop += shift;
+    this.columnScrollTops.set(list.dataset.scrollKey!, list.scrollTop);
+  }
+
+  /**
+   * 选中树形中的一行：立即高亮并预览，有子文档时就地展开（先用缓存，读到最新列表后再补一次）。
+   * trail 是该行从根列表起的祖先，同一文档在不同分支出现时依此区分。
+   */
+  private async selectTreeItem(trail: DocItem[], item: DocItem, revealSelection = false): Promise<void> {
+    if (item.id === item.box) {
+      this.locateNotebook(item.box, revealSelection);
+      return;
+    }
+    this.cancelPendingSoftRefresh();
+    this.loadSeq += 1;
+    const seq = ++this.selectionSeq;
+    const ids = [...trail.map((doc) => doc.id), item.id];
+    this.captureTreeAnchor(treeRowKey(ids));
+    this.chain = [...trail, item];
+    this.childLists = trail.map((doc) => this.treeChildren.get(doc.id) || []);
+    const cached = item.subFileCount > 0 ? this.treeChildren.get(item.id) : undefined;
+    if (cached) this.childLists[trail.length] = cached;
+    this.selectedHeadingId = null;
+    this.treeOpen = nextTreeOpenKeys(
+      this.treeOpen,
+      ids,
+      item.subFileCount > 0,
+      this.store.data.settings.autoCollapseSiblings
+    );
+    this.activeNotebook = item.box;
+    this.store.setLastNotebook(item.box);
+    this.render(revealSelection);
+    const childrenPromise = item.subFileCount > 0
+      ? api.listDocs(item.box, item.path)
+      : Promise.resolve<DocItem[]>([]);
+    const headingsPromise = this.store.data.settings.showHeadings
+      ? api.listHeadings(item.id).catch(() => [])
+      : Promise.resolve<HeadingItem[]>([]);
+    const tagTrailPromise = this.navigationSource === "tags" && trail.length === 0
+      ? api.getDocTrail(item).catch(() => [item])
+      : Promise.resolve<DocItem[] | null>(null);
+    try {
+      const [children, headings, tagTrail] = await Promise.all([childrenPromise, headingsPromise, tagTrailPromise]);
+      if (seq !== this.selectionSeq || this.destroyed) return;
+      if (item.subFileCount > 0) {
+        this.treeChildren.set(item.id, children);
+        this.childLists[trail.length] = children;
+      }
+      if (this.store.data.settings.showHeadings) this.headingLists.set(item.id, headings);
+      if (tagTrail) this.tagBaseTrail = tagTrail;
+    } catch (err) {
+      if (seq !== this.selectionSeq || this.destroyed) return;
+      showMessage(`读取文档层级失败：${(err as Error).message}`, 6000, "error");
+    }
+    if (seq === this.selectionSeq && !this.destroyed) this.render(revealSelection);
+  }
+
+  /** 点击展开箭头只展开或收起该行，不改变选中与预览。 */
+  private toggleTreeRow(trail: DocItem[], item: DocItem): void {
+    const ids = [...trail.map((doc) => doc.id), item.id];
+    const key = treeRowKey(ids);
+    this.cancelPendingSoftRefresh();
+    this.captureTreeAnchor(key);
+    this.treeOpen = toggleTreeOpenKeys(this.treeOpen, ids, this.store.data.settings.autoCollapseSiblings);
+    this.render();
+    if (!this.treeOpen.has(key)) return;
+    void api.listDocs(item.box, item.path)
+      .then((children) => {
+        if (this.destroyed) return;
+        this.treeChildren.set(item.id, children);
+        const level = this.chain.findIndex((doc) => doc.id === item.id);
+        if (level >= 0 && level < this.chain.length && treeRowKey(this.chain.slice(0, level + 1).map((doc) => doc.id)) === key) {
+          this.childLists[level] = children;
+        }
+        if (this.treeOpen.has(key) && !this.refreshBlocked()) this.render();
+      })
+      .catch((err) => showMessage(`读取子文档失败：${(err as Error).message}`, 6000, "error"));
   }
 
   private currentHeading(): HeadingItem | null {
@@ -2020,13 +2164,22 @@ export class FinderApp {
     ctx: ColumnCtx,
     item: DocItem,
     level: number,
-    options: { treeDepth?: number; expanded?: boolean } = {}
+    options: {
+      treeDepth?: number;
+      expanded?: boolean;
+      /** 树形模式的一行：祖先路径、行键与是否展开。 */
+      tree?: { trail: DocItem[]; key: string; expanded: boolean };
+    } = {}
   ): HTMLElement {
     const el = document.createElement("div");
     const notebook = item.id === item.box ? this.notebooks.find((nb) => nb.id === item.id) : undefined;
+    const tree = options.tree;
     el.className = "zj-item";
     const sel = this.chain[level];
-    if (sel && sel.id === item.id) {
+    const onPath = tree
+      ? level < this.chain.length && treeRowKey(this.chain.slice(0, level + 1).map((doc) => doc.id)) === tree.key
+      : !!sel && sel.id === item.id;
+    if (onPath) {
       el.classList.add(level === this.chain.length - 1 ? "zj-item--active" : "zj-item--selected");
     }
     el.draggable = !ctx.virtual && !notebook;
@@ -2035,16 +2188,37 @@ export class FinderApp {
       el.classList.add("zj-item--tree-child");
       el.style.setProperty("--zj-tree-depth", String(options.treeDepth));
     }
-    const expanded = !!options.expanded;
+    if (tree) {
+      el.classList.add("zj-item--tree-row");
+      el.dataset.treeKey = tree.key;
+      el.style.setProperty("--zj-tree-level", String(level));
+    }
+    const expanded = tree ? tree.expanded : !!options.expanded;
     const assignedNames = new Set(this.tagsForDoc(item));
     const assignedTags = this.documentTags.filter((tag) => assignedNames.has(tag.name));
+    const toggle = !tree
+      ? ""
+      : item.subFileCount > 0
+        ? `<span class="zj-tree-toggle${expanded ? " zj-tree-toggle--open" : ""}" title="${expanded ? "收起" : "展开"}"><svg><use xlink:href="#iconRight"></use></svg></span>`
+        : `<span class="zj-tree-toggle zj-tree-toggle--empty"></span>`;
+    const sub = item.subFileCount <= 0
+      ? ""
+      : tree
+        ? `<span class="zj-item-sub"><span class="zj-item-count">${item.subFileCount}</span></span>`
+        : `<span class="zj-item-sub"><span class="zj-item-count">${item.subFileCount}</span><svg class="zj-chevron"><use xlink:href="#${expanded ? "iconDown" : "iconRight"}"></use></svg></span>`;
     el.innerHTML = `
+      ${toggle}
       ${iconHTML(item)}
       <span class="zj-item-title" title="${escapeHTML(item.title)}">${escapeHTML(item.title)}</span>
       ${assignedTags.length ? `<span class="zj-item-tags" title="${escapeHTML(assignedTags.map((tag) => tag.name).join("、"))}">${assignedTags.slice(0, 3).map((tag) => `<span class="zj-tag-dot" style="--zj-tag-color:${tag.color}"></span>`).join("")}</span>` : ""}
-      ${item.subFileCount > 0
-        ? `<span class="zj-item-sub"><span class="zj-item-count">${item.subFileCount}</span><svg class="zj-chevron"><use xlink:href="#${expanded ? "iconDown" : "iconRight"}"></use></svg></span>`
-        : ""}`;
+      ${sub}`;
+    if (tree && item.subFileCount > 0) {
+      el.querySelector<HTMLElement>(".zj-tree-toggle")!.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.lastItemClick = null;
+        this.toggleTreeRow(tree.trail, item);
+      });
+    }
 
     // 单击立即展开与预览；跨重绘记录首击，第二击直接在原生编辑器打开。
     el.addEventListener("click", (event) => {
@@ -2056,7 +2230,8 @@ export class FinderApp {
       }
       this.lastItemClick = { id: item.id, at: now };
       this.markSelection(el);
-      void this.selectItem(level, item, false, !!options.treeDepth);
+      if (tree) void this.selectTreeItem(tree.trail, item);
+      else void this.selectItem(level, item, false, !!options.treeDepth);
     });
     el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
@@ -2101,8 +2276,11 @@ export class FinderApp {
   /** 某一层当前显示顺序的完整条目列表；第 0 层为第二栏全部分组按显示顺序拼接。 */
   private displayedColumn(level: number): DocItem[] {
     if (level === 0) {
-      if (this.navigationSource === "tags") return this.tagDocs;
-      if (this.finderMode() || this.columnMode() !== "all") {
+      if (this.navigationSource === "tags") {
+        const ctx = this.contextAtLevel(0);
+        return ctx ? sortItems(this.tagDocs, this.prefFor(ctx)) : this.tagDocs;
+      }
+      if (this.finderMode() || this.treeMode()) {
         const nb = this.shownNotebooks().find((item) => item.id === this.activeNotebook);
         if (!nb) return [];
         const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
@@ -2145,15 +2323,15 @@ export class FinderApp {
           ? (e.key === "ArrowDown" ? tags.length - 1 : 0)
           : (current < 0 ? 0 : current + (e.key === "ArrowDown" ? 1 : -1));
         if (index >= 0 && index < tags.length && index !== current) void this.loadTag(tags[index].id);
-      } else if (e.key === "ArrowRight" && this.tagDocs[0]) {
-        void this.selectItem(0, this.tagDocs[0], true);
+      } else if (e.key === "ArrowRight") {
+        const first = this.displayedColumn(0)[0];
+        if (first) void this.selectItem(0, first, true);
       }
       return;
     }
 
-    const singleNotebookList = this.navigationSource === "tree" && this.columnMode() === "single" && !this.singleColumnInsideNotebook;
     // 未进入文档层级时，方向键在笔记本列表上移动。
-    if (this.chain.length === 0 && (this.columnMode() !== "single" || singleNotebookList)) {
+    if (this.chain.length === 0) {
       const shown = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY));
       if (!shown.length) return;
       if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -2163,16 +2341,10 @@ export class FinderApp {
           : (cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1));
         if (idx < 0 || idx >= shown.length) return;
         if (idx === cur) return;
-        if (singleNotebookList) this.focusNotebookInList(shown[idx].id, true);
-        else this.locateNotebook(shown[idx].id, true);
+        this.locateNotebook(shown[idx].id, true);
         return;
       }
       if (e.key === "ArrowRight") {
-        if (singleNotebookList && !this.boxDocEnabled) {
-          this.singleColumnInsideNotebook = true;
-          this.render(true);
-          return;
-        }
         const nb = shown.find((n) => n.id === this.activeNotebook) || shown[0];
         const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
         const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
@@ -2181,11 +2353,7 @@ export class FinderApp {
       return;
     }
 
-    const level = Math.max(0, visibleDocumentLevel(
-      this.chain.length,
-      this.expandedColumnLevel,
-      this.columnMode()
-    ));
+    const level = this.chain.length - 1;
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       const list = this.displayedColumn(level);
       if (!list.length) return;
@@ -2208,9 +2376,6 @@ export class FinderApp {
           return;
         }
         this.locateNotebook(this.activeNotebook!, true);
-      } else if (this.columnMode() === "single" && this.singleColumnInsideNotebook) {
-        this.singleColumnInsideNotebook = false;
-        this.render(true);
       }
       return;
     }
@@ -2264,19 +2429,17 @@ export class FinderApp {
       const previousMode = this.columnMode();
       const previousMinimum = this.minimumDocumentLevel();
       const previousHeadings = this.store.data.settings.showHeadings;
+      const previousAutoCollapse = this.store.data.settings.autoCollapseSiblings;
       this.store.updateSettings(patch);
-      if (this.columnMode() !== previousMode) {
-        const transition = transitionColumnMode(
-          this.columnMode(),
-          this.chain.length,
-          this.expandedColumnLevel
-        );
-        this.singleColumnInsideNotebook = transition.singleColumnInsideNotebook;
-        this.expandedColumnLevel = transition.expandedColumnLevel;
+      const tailHasChildren = !!this.chain.at(-1)?.subFileCount;
+      const enteringTree = this.treeMode() && this.columnMode() !== previousMode;
+      const nowAutoCollapse = this.store.data.settings.autoCollapseSiblings && !previousAutoCollapse;
+      if (enteringTree || (this.treeMode() && nowAutoCollapse)) {
+        // 换到树形或刚开启自动收起：只保留当前文档所在的路径。
+        this.treeOpen = new Set(treePathKeys(this.chain.map((doc) => doc.id), tailHasChildren));
       }
-      if (this.minimumDocumentLevel() !== previousMinimum) {
-        this.expandedColumnLevel = Math.max(this.minimumDocumentLevel(),
-          this.chain.length - (this.chain.at(-1)?.subFileCount ? 1 : 2));
+      if ((this.columnMode() !== previousMode && !this.treeMode()) || this.minimumDocumentLevel() !== previousMinimum) {
+        this.expandedColumnLevel = expandedLevelForChain(this.chain.length, tailHasChildren, this.minimumDocumentLevel());
       }
       if (!this.store.data.settings.showHeadings) this.selectedHeadingId = null;
       if (this.store.data.settings.showHeadings !== previousHeadings) this.headingLists.clear();
@@ -2309,21 +2472,6 @@ export class FinderApp {
 
   // ---------- 交互 ----------
 
-  /** 聚焦模式的笔记本列表只移动高亮；按 → 或单击后才进入该笔记本。 */
-  private focusNotebookInList(id: string, revealSelection = false): void {
-    this.cancelPendingSoftRefresh();
-    this.selectionSeq += 1;
-    this.activeNotebook = id;
-    this.chain = [];
-    this.childLists = [];
-    this.selectedHeadingId = null;
-    this.expandedColumnLevel = this.minimumDocumentLevel();
-    this.singleColumnInsideNotebook = false;
-    this.store.setLastNotebook(id);
-    if (this.finderMode() || this.boxDocEnabled) void this.fullRefresh(revealSelection);
-    else this.render(revealSelection);
-  }
-
   /** 点击笔记本定位父级并收起更深层列；访达模式同时换载第二栏。 */
   private locateNotebook(id: string, revealSelection = false): void {
     this.cancelPendingSoftRefresh();
@@ -2335,9 +2483,9 @@ export class FinderApp {
     this.childLists = [];
     this.selectedHeadingId = null;
     this.expandedColumnLevel = this.minimumDocumentLevel();
-    this.singleColumnInsideNotebook = this.columnMode() === "single" && !this.boxDocEnabled;
+    this.collapseTreeForNewPlace();
     this.store.setLastNotebook(id);
-    if (this.finderMode() || this.boxDocEnabled) {
+    if (this.finderMode() || this.treeMode() || this.boxDocEnabled) {
       void this.fullRefresh(revealSelection);
     } else {
       this.render(revealSelection);
@@ -2354,6 +2502,11 @@ export class FinderApp {
       this.locateNotebook(item.box, revealSelection);
       return;
     }
+    // 方向键与面包屑沿当前文档链移动，祖先就是链上的前几项。
+    if (this.treeMode()) {
+      await this.selectTreeItem(this.chain.slice(0, level), item, revealSelection);
+      return;
+    }
     this.cancelPendingSoftRefresh();
     this.loadSeq += 1;
     const seq = ++this.selectionSeq;
@@ -2367,7 +2520,6 @@ export class FinderApp {
       item.subFileCount > 0,
       this.minimumDocumentLevel()
     );
-    if (this.columnMode() === "single" && this.expandedColumnLevel >= 0) this.singleColumnInsideNotebook = true;
     this.activeNotebook = item.box;
     this.store.setLastNotebook(item.box);
     // 先反馈选中状态，不让子文档接口的耗时拖慢点击响应。
@@ -2426,7 +2578,8 @@ export class FinderApp {
     if (ctx.virtual === "tag") return this.tagDocs;
     if (!ctx.parentDoc) return this.rootLists.get(ctx.box) || [];
     const level = this.chain.findIndex((d) => d.id === ctx.parentDoc!.id);
-    return level >= 0 ? this.childLists[level] || [] : [];
+    if (level >= 0 && this.childLists[level]) return this.childLists[level];
+    return this.treeChildren.get(ctx.parentDoc.id) || [];
   }
 
   private openItemMenu(ctx: ColumnCtx, item: DocItem, e: MouseEvent, itemEl: HTMLElement): void {

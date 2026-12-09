@@ -347,19 +347,19 @@ export function openSettingsDialog(
                 </span>
               </label>
               <label class="b3-label zj-settings-mode zj-settings-browse-mode">
-                <input type="radio" name="zj-column-mode" value="single"
-                  ${settings.columnMode === "single" ? "checked" : ""}>
+                <input type="radio" name="zj-column-mode" value="tree"
+                  ${settings.columnMode === "tree" ? "checked" : ""}>
                 <span>
-                  <strong>聚焦模式</strong>
-                  <small>只保留当前文档所在的一栏。</small>
+                  <strong>树形模式</strong>
+                  <small>在一栏中原地展开各层文档，层级越深，预览越窄。</small>
                 </span>
               </label>
             </div>
-            <div class="zj-settings-expand-options${settings.columnMode === "single" ? " zj-settings-expand-options--disabled" : ""}" data-role="expand-options">
+            <div class="zj-settings-mode-options${settings.columnMode === "tree" ? " zj-settings-mode-options--disabled" : ""}" data-mode-options="all">
               <div class="zj-settings-subcaption">展开模式设置</div>
               <label class="b3-label zj-settings-option">
                 <input type="checkbox" class="b3-switch fn__flex-center" data-role="fit-all-columns"
-                  ${settings.fitAllColumns ? "checked" : ""} ${settings.columnMode === "single" ? "disabled" : ""}>
+                  ${settings.fitAllColumns ? "checked" : ""} ${settings.columnMode === "tree" ? "disabled" : ""}>
                 <span>
                   <strong>整面板显示全部栏位</strong>
                   <small>关闭后导航栏保持宽度、可横向滚动，预览始终固定在右侧。</small>
@@ -367,10 +367,21 @@ export function openSettingsDialog(
               </label>
               <label class="b3-label zj-settings-option">
                 <input type="checkbox" class="b3-switch fn__flex-center" data-role="persistent-roots"
-                  ${settings.rootMode === "persistentRoots" ? "checked" : ""} ${settings.columnMode === "single" ? "disabled" : ""}>
+                  ${settings.rootMode === "persistentRoots" ? "checked" : ""} ${settings.columnMode === "tree" ? "disabled" : ""}>
                 <span>
                   <strong>笔记本与一级笔记常驻</strong>
                   <small>关闭时仅常驻笔记本，文档继续逐层展开。</small>
+                </span>
+              </label>
+            </div>
+            <div class="zj-settings-mode-options${settings.columnMode === "tree" ? "" : " zj-settings-mode-options--disabled"}" data-mode-options="tree">
+              <div class="zj-settings-subcaption">树形模式设置</div>
+              <label class="b3-label zj-settings-option">
+                <input type="checkbox" class="b3-switch fn__flex-center" data-role="auto-collapse-siblings"
+                  ${settings.autoCollapseSiblings ? "checked" : ""} ${settings.columnMode === "tree" ? "" : "disabled"}>
+                <span>
+                  <strong>自动收起同级分支</strong>
+                  <small>展开一篇文档时收起同级的其他分支，只保留当前路径。</small>
                 </span>
               </label>
             </div>
@@ -415,18 +426,20 @@ export function openSettingsDialog(
       </div>`
   });
 
-  const expandOptions = dialog.element.querySelector<HTMLElement>("[data-role=expand-options]")!;
-  const syncExpandOptions = () => {
-    const disabled = dialog.element.querySelector<HTMLInputElement>("input[name=zj-column-mode]:checked")?.value === "single";
-    expandOptions.classList.toggle("zj-settings-expand-options--disabled", disabled);
-    expandOptions.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((input) => {
-      input.disabled = disabled;
+  const syncModeOptions = () => {
+    const mode = dialog.element.querySelector<HTMLInputElement>("input[name=zj-column-mode]:checked")?.value || "all";
+    dialog.element.querySelectorAll<HTMLElement>("[data-mode-options]").forEach((group) => {
+      const disabled = group.dataset.modeOptions !== mode;
+      group.classList.toggle("zj-settings-mode-options--disabled", disabled);
+      group.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((input) => {
+        input.disabled = disabled;
+      });
     });
   };
   dialog.element.querySelectorAll<HTMLInputElement>("input[name=zj-column-mode]").forEach((radio) => {
-    radio.addEventListener("change", syncExpandOptions);
+    radio.addEventListener("change", syncModeOptions);
   });
-  syncExpandOptions();
+  syncModeOptions();
 
   const [cancelBtn, okBtn] = Array.from(dialog.element.querySelectorAll(".b3-dialog__action .b3-button"));
   cancelBtn.addEventListener("click", () => dialog.destroy());
@@ -438,6 +451,7 @@ export function openSettingsDialog(
     const autoOpen = dialog.element.querySelector<HTMLInputElement>("input[data-role=auto-open]")?.checked ?? true;
     const showHeadings = dialog.element.querySelector<HTMLInputElement>("input[data-role=show-headings]")?.checked ?? false;
     const fitAllColumns = dialog.element.querySelector<HTMLInputElement>("input[data-role=fit-all-columns]")?.checked ?? true;
+    const autoCollapseSiblings = dialog.element.querySelector<HTMLInputElement>("input[data-role=auto-collapse-siblings]")?.checked ?? true;
     const previewFontValue = dialog.element.querySelector<HTMLSelectElement>("select[data-role=preview-font-scale]")?.value || "auto";
     const columnMode = (
       dialog.element.querySelector<HTMLInputElement>("input[name=zj-column-mode]:checked")?.value || "all"
@@ -448,6 +462,7 @@ export function openSettingsDialog(
       autoOpen,
       showHeadings,
       fitAllColumns,
+      autoCollapseSiblings,
       previewFontScale: previewFontValue === "auto" ? "auto" : Number(previewFontValue),
       rootMode: persistentRoots ? "persistentRoots" : "finder",
       columnMode

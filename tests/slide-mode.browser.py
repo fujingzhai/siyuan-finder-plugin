@@ -176,7 +176,6 @@ with playwright_page() as page:
     wait_active(page, "20261211000000-outline")
     page.locator(".zj-slide-doc-outline .zj-heading-item").nth(2).wait_for()
     assert page.locator(".zj-slide-doc-outline .zj-heading-item").count() == 3
-    assert page.locator(".zj-slide-doc .zj-slide-doc-caption").all_inner_texts() == ["大纲", "信息"]
     assert geometry(page) == base
     press(page, "l")
     page.locator('.zj-heading-item--active[data-heading-id="h1"]').wait_for()

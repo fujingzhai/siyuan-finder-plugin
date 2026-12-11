@@ -2053,7 +2053,7 @@ export class FinderApp {
 
   /**
    * 「本文」栏：叶子文档没有下一级文档，第三栏就显示文档内部的下一级——标题大纲，下方是文档信息。
-   * 与子文档列表刻意区分：不画右侧分界、与预览连成一体，分节小标题，标题行不带文档图标。
+   * 与子文档列表刻意区分：不画右侧分界、与预览连成一体，标题行不带文档图标。
    * 信息区节点从预览面板整体移来（渲染后由 placePreviewInfo 挂入），预览因此整栏显示正文。
    */
   private buildSlideDocColumn(doc: DocItem, ctx: ColumnCtx): HTMLElement {
@@ -2065,14 +2065,13 @@ export class FinderApp {
     if (headings.length) {
       const outline = document.createElement("section");
       outline.className = "zj-slide-doc-outline";
-      outline.innerHTML = `<div class="zj-slide-doc-caption">大纲</div>`;
       outline.appendChild(this.buildHeadingColumn(doc, headings));
       body.appendChild(outline);
     }
     const info = document.createElement("section");
     info.className = "zj-slide-doc-info";
     info.dataset.scrollKey = "__slide_doc_info__";
-    info.innerHTML = `<div class="zj-slide-doc-caption">信息</div><div class="zj-slide-doc-info-host"></div>`;
+    info.innerHTML = `<div class="zj-slide-doc-info-host"></div>`;
     body.appendChild(info);
     col.appendChild(body);
     if (!ctx.virtual) this.bindDropTarget(body, ctx, null);

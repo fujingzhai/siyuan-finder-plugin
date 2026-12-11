@@ -572,7 +572,7 @@
 
 /*
  * 叶子文档的第三栏显示该文档的大纲与信息。为与子文档列表明确区分，
- * 它不画右侧分界，与预览连成同一块文档区；分节小标题标明内容，标题行不带文档图标。底部工具条保持常规样式。
+ * 它不画右侧分界，与预览连成同一块文档区，标题行不带文档图标；底部工具条保持常规样式。
  */
 .zj-col.zj-slide-doc {
   border-right-color: transparent;
@@ -584,15 +584,6 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-.zj-slide-doc-caption {
-  padding: 9px 14px 3px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  color: var(--b3-theme-on-surface-light);
-  user-select: none;
 }
 
 .zj-slide-doc-outline {
@@ -608,8 +599,9 @@
   height: auto;
 }
 
+/* 首行与左侧各栏的首个条目对齐。 */
 .zj-slide-doc-outline .zj-heading-list {
-  padding-top: 1px;
+  padding-top: 4px;
 }
 
 /* 有大纲时信息贴底、最多占一半；没有大纲时信息从顶部铺开，不留空白。 */
@@ -631,7 +623,7 @@
   height: auto;
   max-height: none;
   overflow: visible;
-  padding: 0 0 10px;
+  padding: 5px 0 10px;
   transition: none;
 }
 

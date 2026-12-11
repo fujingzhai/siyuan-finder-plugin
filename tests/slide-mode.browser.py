@@ -15,13 +15,22 @@ MOCK = '''mw:() => {
     const id = `${prefix}${String(i).padStart(2, '0')}`;
     return doc(id, id, `${parentPath}${id}.sy`, 0);
   });
-  const alpha = doc('alpha', 'Alpha', '/alpha.sy', 7);
+  const alpha = doc('alpha', 'Alpha', '/alpha.sy', 8);
+  const outlined = doc('20261211000000-outline', 'Outlined', '/alpha/20261211000000-outline.sy', 0);
+  const blocks = {
+    [outlined.id]: [
+      { id: 'h1', type: 'h', subType: 'h1', content: '第一章' },
+      { id: 'p1', type: 'p' },
+      { id: 'h11', type: 'h', subType: 'h2', content: '第一节' },
+      { id: 'h2', type: 'h', subType: 'h1', content: '第二章' }
+    ]
+  };
   const beta = doc('beta', 'Beta', '/beta.sy', 1);
   const deep = doc('deep', 'Deep', '/alpha/deep.sy', 2);
   const lists = {
     'nb2:/': [doc('other', 'Other notebook doc', '/other.sy', 0)],
     '/': [alpha, beta, ...leaves('root', '/', 12)],
-    [alpha.path]: [deep, ...leaves('a', '/alpha/', 6)],
+    [alpha.path]: [deep, ...leaves('a', '/alpha/', 6), outlined],
     [deep.path]: [doc('deepLeaf', 'Deep leaf', '/alpha/deep/deepLeaf.sy', 0), doc('deepOther', 'Deep other', '/alpha/deep/deepOther.sy', 0)],
     [beta.path]: [doc('betaChild', 'Beta child', '/beta/betaChild.sy', 0)]
   };
@@ -47,6 +56,7 @@ MOCK = '''mw:() => {
         '/api/notebook/lsNotebooks': { notebooks: [{ id: 'nb', name: 'Notebook', icon: '' }, { id: 'nb2', name: 'Second', icon: '' }] },
         '/api/filetree/listDocsByPath': { files: lists[`${data.notebook}:${data.path}`] || lists[data.path] || [] },
         '/api/block/getDocInfo': { ial: {} },
+        '/api/block/getChildBlocks': blocks[data.id] || [],
         '/api/ref/getBacklink2': {},
         '/api/system/getConf': {},
         '/api/graph/getLocalGraph': {}
@@ -155,10 +165,42 @@ with playwright_page() as page:
     wait_active(page, "a00")
     wait_preview(page, "a00")
     child = page.locator(".zj-slide-col--child")
-    assert child.locator(".zj-item").count() == 0 and child.locator(".zj-empty").count() == 0
-    assert child.locator("[data-role=add]").count() == 1
+    page.locator(".zj-slide-col--child.zj-slide-doc .zj-slide-doc-info .zj-preview-info").wait_for()
+    assert child.locator(".zj-item").count() == 0 and child.locator(".zj-slide-doc-outline").count() == 0
+    assert child.locator("[data-role=add]").count() == 1 and child.locator("[data-role=sort]").count() == 0
+    assert page.locator(".zj-preview > .zj-preview-info").count() == 0
     assert geometry(page) == base
-    passed.append("叶子文档：右栏空白只留新建入口，版面不变")
+    passed.append("无标题的叶子文档：第三栏显示文档信息并保留新建入口，预览不再带信息区，版面不变")
+
+    item(page, "current", "20261211000000-outline").click()
+    wait_active(page, "20261211000000-outline")
+    page.locator(".zj-slide-doc-outline .zj-heading-item").nth(2).wait_for()
+    assert page.locator(".zj-slide-doc-outline .zj-heading-item").count() == 3
+    assert page.locator(".zj-slide-doc .zj-slide-doc-caption").all_inner_texts() == ["大纲", "信息"]
+    assert geometry(page) == base
+    press(page, "l")
+    page.locator('.zj-heading-item--active[data-heading-id="h1"]').wait_for()
+    page.locator(".zj-preview.zj-preview--heading").wait_for()
+    press(page, "j")
+    page.locator('.zj-heading-item--active[data-heading-id="h11"]').wait_for()
+    press(page, "h")
+    page.wait_for_function("() => !document.querySelector('.zj-heading-item--active') && !document.querySelector('.zj-preview--heading')")
+    assert active(page) == "20261211000000-outline"
+    press(page, "l")
+    page.locator('.zj-heading-item--active[data-heading-id="h11"]').wait_for()
+    press(page, "h")
+    page.wait_for_function("() => !document.querySelector('.zj-heading-item--active')")
+    passed.append("有标题的叶子文档：第三栏显示大纲与信息；l 进入大纲、j/k 移动并限定预览、h 退回，再进入回到上次的标题")
+
+    item(page, "current", "deep").click()
+    wait_active(page, "deep")
+    item(page, "child", "deepLeaf").wait_for()
+    assert page.locator(".zj-slide-doc").count() == 0
+    page.locator(".zj-preview > .zj-preview-info").wait_for(state="attached")
+    assert "zj-preview--info-moved" not in page.locator(".zj-preview").get_attribute("class")
+    page.wait_for_timeout(600)
+    press(page, "ArrowDown")
+    wait_active(page, "a00")
 
     press(page, "ArrowLeft")
     wait_active(page, "alpha")

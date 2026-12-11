@@ -39,6 +39,7 @@ import {
   treePathKeys,
   treeRowKey,
   validateDocTitle,
+  visibleHeadingIndices,
   vimArrowKey
 } from "./helpers";
 import type { ColumnMode } from "./helpers";
@@ -489,7 +490,7 @@ export class FinderApp {
       );
       if (this.treeMode() && !(await this.reloadTreeBranches(seq))) return;
       const tail = this.currentDocument();
-      if (this.store.data.settings.showHeadings && tail) {
+      if (tail && this.wantsHeadings(tail)) {
         const headings = await api.listHeadings(tail.id).catch(() => []);
         if (seq !== this.loadSeq || this.destroyed) return;
         this.headingLists.set(tail.id, headings);
@@ -634,7 +635,8 @@ export class FinderApp {
       // 预览节点跨模式复用：离开 Yazi 模式时清掉按比例设置的 flex，宽度随后由各模式重新绑定。
       if (mode !== "slide") preview.style.removeProperty("flex");
       if (tail) {
-        const headings = this.store.data.settings.showHeadings
+        // Yazi 模式的叶子文档已在第三栏显示大纲，预览内不再重复。
+        const headings = this.store.data.settings.showHeadings && !this.slideDocPanel()
           ? (this.headingLists.get(tail.id) || [])
           : [];
         this.configurePreviewHeadings(tail, headings);
@@ -657,6 +659,7 @@ export class FinderApp {
       this.navigationPaneCount = navigationPanes.length;
     }
     this.root.appendChild(columns);
+    this.placePreviewInfo();
     const treeColumn = columns.querySelector<HTMLElement>(".zj-tree-col");
     if (treeColumn) this.glideTreeWidth(treeColumn, previousTreeWidth);
 
@@ -2022,6 +2025,8 @@ export class FinderApp {
     }
     const ctx = this.contextAtLevel(level);
     if (!ctx) return this.buildBlankColumn();
+    const docPanel = this.slideDocPanel();
+    if (docPanel && level === this.chain.length) return this.buildSlideDocColumn(docPanel, ctx);
     const col = document.createElement("div");
     col.className = "zj-col";
     const list = document.createElement("div");
@@ -2037,6 +2042,70 @@ export class FinderApp {
     col.appendChild(list);
     col.appendChild(this.buildActiveListFooter(ctx));
     return col;
+  }
+
+  /** Yazi 模式下当前文档没有子文档时，第三栏改为显示它自身的大纲与信息。 */
+  private slideDocPanel(): DocItem | null {
+    if (!this.slideMode()) return null;
+    const tail = this.chain.at(-1);
+    return tail && tail.subFileCount === 0 ? tail : null;
+  }
+
+  /**
+   * 「本文」栏：叶子文档没有下一级文档，第三栏就显示文档内部的下一级——标题大纲，下方是文档信息。
+   * 与子文档列表刻意区分：不画右侧分界、与预览连成一体，分节小标题，标题行不带文档图标。
+   * 信息区节点从预览面板整体移来（渲染后由 placePreviewInfo 挂入），预览因此整栏显示正文。
+   */
+  private buildSlideDocColumn(doc: DocItem, ctx: ColumnCtx): HTMLElement {
+    const col = document.createElement("div");
+    col.className = "zj-col zj-slide-doc";
+    const headings = this.headingLists.get(doc.id) || [];
+    const body = document.createElement("div");
+    body.className = "zj-slide-doc-body";
+    if (headings.length) {
+      const outline = document.createElement("section");
+      outline.className = "zj-slide-doc-outline";
+      outline.innerHTML = `<div class="zj-slide-doc-caption">大纲</div>`;
+      outline.appendChild(this.buildHeadingColumn(doc, headings));
+      body.appendChild(outline);
+    }
+    const info = document.createElement("section");
+    info.className = "zj-slide-doc-info";
+    info.dataset.scrollKey = "__slide_doc_info__";
+    info.innerHTML = `<div class="zj-slide-doc-caption">信息</div><div class="zj-slide-doc-info-host"></div>`;
+    body.appendChild(info);
+    col.appendChild(body);
+    if (!ctx.virtual) this.bindDropTarget(body, ctx, null);
+
+    // 底部只留新建：没有子文档可排序，但可以直接新建第一篇子文档。
+    const footer = document.createElement("div");
+    footer.className = "zj-footer";
+    footer.innerHTML = `
+      <span></span>
+      <button class="zj-fbtn" data-role="add" title="在「${escapeHTML(doc.title)}」下新建子文档">
+        <svg><use xlink:href="#iconAdd"></use></svg>
+      </button>`;
+    footer.querySelector("[data-role=add]")!.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void this.createDocIn(ctx);
+    });
+    col.appendChild(footer);
+    return col;
+  }
+
+  /** 信息区节点在预览底部与「本文」栏之间搬移；同一节点复用，内容、关系图与滚动都不重建。 */
+  private placePreviewInfo(): void {
+    const info = this.previewInfoEl;
+    const panel = this.previewPanel;
+    if (!info || !panel) return;
+    const host = this.root.querySelector<HTMLElement>(".zj-slide-doc-info-host");
+    if (host) {
+      if (info.parentElement !== host) host.appendChild(info);
+      panel.classList.add("zj-preview--info-moved");
+      return;
+    }
+    if (info.parentElement !== panel) panel.appendChild(info);
+    panel.classList.remove("zj-preview--info-moved");
   }
 
   /**
@@ -2090,6 +2159,37 @@ export class FinderApp {
     this.lastItemClick = null;
     previous.open?.();
   };
+
+  /**
+   * 「本文」栏的大纲是最底一层：→ 进入大纲（回到上次停留的标题），↑↓ 在可见标题间移动，
+   * ← 退回文档并恢复整篇预览；在大纲内三栏不再平移。返回 true 表示已处理。
+   */
+  private slideOutlineKey(key: string, edgeJump: boolean): boolean {
+    const doc = this.slideDocPanel();
+    if (!doc) return false;
+    const headings = this.headingLists.get(doc.id) || [];
+    const visible = visibleHeadingIndices(headings, this.collapsedHeadings).map((index) => headings[index]);
+    const current = visible.findIndex((heading) => heading.id === this.selectedHeadingId);
+    if (!this.selectedHeadingId || current < 0) {
+      if (key !== "ArrowRight") return false;
+      const entry = visible[slideEntryIndex(visible.map((heading) => heading.id), this.slideCursor.get(`heading:${doc.id}`))];
+      if (entry) this.selectHeading(doc, entry.id);
+      return true;
+    }
+    if (key === "ArrowLeft") {
+      this.selectedHeadingId = null;
+      this.render(true);
+    } else if (key === "ArrowUp" || key === "ArrowDown") {
+      const next = edgeJump
+        ? (key === "ArrowDown" ? visible.length - 1 : 0)
+        : current + (key === "ArrowDown" ? 1 : -1);
+      if (next >= 0 && next < visible.length && next !== current) this.selectHeading(doc, visible[next].id);
+    } else if (key === "ArrowRight" && this.collapsedHeadings.has(visible[current].id)) {
+      this.collapsedHeadings.delete(visible[current].id);
+      this.render(true);
+    }
+    return true;
+  }
 
   /** Yazi 模式进入某一父级时落在哪个子项。 */
   private slideEntryItem(parentKey: string, items: DocItem[]): DocItem | undefined {
@@ -2221,6 +2321,12 @@ export class FinderApp {
       .catch((err) => showMessage(`读取子文档失败：${(err as Error).message}`, 6000, "error"));
   }
 
+  /** 标题大纲开启时读取当前文档的标题；Yazi 模式下叶子文档的第三栏也需要。 */
+  private wantsHeadings(doc: DocItem): boolean {
+    if (this.store.data.settings.showHeadings) return true;
+    return this.slideMode() && doc.id !== doc.box && doc.subFileCount === 0;
+  }
+
   private currentHeading(): HeadingItem | null {
     if (!this.selectedHeadingId) return null;
     const tail = this.currentDocument();
@@ -2246,12 +2352,8 @@ export class FinderApp {
     list.dataset.scrollKey = `__headings_${doc.id}__`;
 
     const depths = headingTreeDepths(headings);
-    let hiddenBelowLevel: number | null = null;
-    headings.forEach((heading, index) => {
-      if (hiddenBelowLevel !== null) {
-        if (heading.level > hiddenBelowLevel) return;
-        hiddenBelowLevel = null;
-      }
+    for (const index of visibleHeadingIndices(headings, this.collapsedHeadings)) {
+      const heading = headings[index];
       const hasChildren = headings[index + 1]?.level > heading.level;
       const depth = depths[index];
       const row = document.createElement("div");
@@ -2269,10 +2371,7 @@ export class FinderApp {
           ${hasChildren ? `<svg><use xlink:href="#${this.collapsedHeadings.has(heading.id) ? "iconRight" : "iconDown"}"></use></svg>` : ""}
         </span>
         <span class="zj-heading-title" title="${escapeHTML(heading.title)}">${escapeHTML(heading.title)}</span>`;
-      row.addEventListener("click", () => {
-        this.selectedHeadingId = heading.id;
-        this.render(true);
-      });
+      row.addEventListener("click", () => this.selectHeading(doc, heading.id));
       if (hasChildren) {
         row.querySelector<HTMLElement>(".zj-heading-toggle")!.addEventListener("click", (event) => {
           event.stopPropagation();
@@ -2282,10 +2381,16 @@ export class FinderApp {
         });
       }
       list.appendChild(row);
-      if (hasChildren && this.collapsedHeadings.has(heading.id)) hiddenBelowLevel = heading.level;
-    });
+    }
     col.appendChild(list);
     return col;
+  }
+
+  /** 选中标题：预览只显示该标题范围；Yazi 模式同时记住，下次进入本文大纲时回到这里。 */
+  private selectHeading(doc: DocItem, id: string): void {
+    this.selectedHeadingId = id;
+    if (this.slideMode()) this.slideCursor.set(`heading:${doc.id}`, id);
+    this.render(true);
   }
 
   private headingWidthKey(): string {
@@ -2563,6 +2668,7 @@ export class FinderApp {
     }
 
     const level = this.chain.length - 1;
+    if (this.slideOutlineKey(key, edgeJump)) return;
     if (key === "ArrowUp" || key === "ArrowDown") {
       const list = this.displayedColumn(level);
       if (!list.length) return;
@@ -2789,7 +2895,8 @@ export class FinderApp {
     const childrenPromise = item.subFileCount > 0
       ? api.listDocs(item.box, item.path)
       : Promise.resolve<DocItem[]>([]);
-    const headingsPromise = this.store.data.settings.showHeadings
+    const wantHeadings = this.wantsHeadings(item);
+    const headingsPromise = wantHeadings
       ? api.listHeadings(item.id).catch(() => [])
       : Promise.resolve<HeadingItem[]>([]);
     const tagTrailPromise = this.navigationSource === "tags" && level === 0
@@ -2802,7 +2909,7 @@ export class FinderApp {
         this.childLists[level] = children;
         this.treeChildren.set(item.id, children);
       }
-      if (this.store.data.settings.showHeadings) this.headingLists.set(item.id, headings);
+      if (wantHeadings) this.headingLists.set(item.id, headings);
       if (tagTrail) this.tagBaseTrail = tagTrail;
     } catch (err) {
       if (seq !== this.selectionSeq || this.destroyed) return;
@@ -3265,6 +3372,7 @@ export class FinderApp {
   private togglePreviewInfo(): void {
     const panel = this.previewPanel;
     if (!panel
+      || panel.classList.contains("zj-preview--info-moved")
       || panel.classList.contains("zj-preview--empty")
       || panel.classList.contains("zj-preview--heading")
       || !this.previewInfoEl?.firstElementChild) return;

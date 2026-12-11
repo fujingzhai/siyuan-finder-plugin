@@ -515,7 +515,7 @@
   background: color-mix(in srgb, var(--b3-theme-surface) 46%, var(--b3-theme-background));
 }
 
-.zj--headings-enabled .zj-col:not(.zj-notebook-col):not(.zj-tag-col) {
+.zj--headings-enabled .zj-col:not(.zj-notebook-col):not(.zj-tag-col):not(.zj-slide-doc) {
   background: color-mix(in srgb, var(--b3-theme-surface) 24%, var(--b3-theme-background));
 }
 
@@ -568,6 +568,87 @@
   width: 14px;
   height: 14px;
   fill: currentColor;
+}
+
+/*
+ * 「本文」栏：叶子文档的第三栏显示文档内部的大纲与信息。为与子文档列表明确区分，
+ * 它不画右侧分界、不带底线，与预览连成同一块文档区；分节小标题标明内容，标题行不带文档图标。
+ */
+.zj-col.zj-slide-doc {
+  border-right-color: transparent;
+  background: var(--b3-theme-background);
+}
+
+.zj-slide-doc .zj-footer {
+  border-top-color: transparent;
+}
+
+.zj-slide-doc-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.zj-slide-doc-caption {
+  padding: 9px 14px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--b3-theme-on-surface-light);
+  user-select: none;
+}
+
+.zj-slide-doc-outline {
+  flex: 1 1 auto;
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.zj-slide-doc-outline .zj-heading-panel {
+  flex: 1;
+  height: auto;
+}
+
+.zj-slide-doc-outline .zj-heading-list {
+  padding-top: 1px;
+}
+
+/* 有大纲时信息贴底、最多占一半；没有大纲时信息从顶部铺开，不留空白。 */
+.zj-slide-doc-info {
+  flex: 0 1 auto;
+  max-height: 55%;
+  overflow-y: auto;
+  border-top: 1px solid var(--b3-border-color);
+}
+
+.zj-slide-doc-info:only-child {
+  flex: 1 1 auto;
+  max-height: none;
+  border-top: 0;
+}
+
+.zj-slide-doc .zj-preview-info {
+  flex: none;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  padding: 0 0 10px;
+  transition: none;
+}
+
+.zj-slide-doc .zj-info-section {
+  padding: 3px 14px 2px;
+}
+
+.zj-slide-doc .zj-graph {
+  height: 160px;
+}
+
+.zj-preview--info-moved .zj-preview-info-divider {
+  display: none;
 }
 
 .zj-tree-col--gliding {
@@ -983,9 +1064,10 @@
   background: var(--b3-list-hover);
 }
 
-.zj-heading-item--active {
-  background: color-mix(in srgb, var(--b3-theme-primary-lightest) 72%, transparent);
-  color: var(--b3-theme-primary);
+.zj-heading-item--active,
+.zj-heading-item--active:hover {
+  background: var(--zj-highlight);
+  color: var(--b3-theme-on-background);
 }
 
 .zj-heading-toggle {

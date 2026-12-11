@@ -24,6 +24,7 @@ import {
   normalizeSlideRatio,
   slideRatioFromWidths,
   vimArrowKey,
+  visibleHeadingIndices,
   isOpenShortcut,
   previewLoadDelay,
   previewFontScale,
@@ -357,4 +358,15 @@ test("h/j/k/l map to arrows only without modifiers; Enter opens", () => {
   assert.equal(isOpenShortcut(key("Enter")), true);
   assert.equal(isOpenShortcut(key("Enter", { shiftKey: true })), false);
   assert.equal(isOpenShortcut(key("Enter", { isComposing: true })), false);
+});
+
+test("collapsed headings hide only their own subtree", () => {
+  const headings = [
+    { id: "a", level: 1 }, { id: "a1", level: 2 }, { id: "a1x", level: 3 }, { id: "a2", level: 2 },
+    { id: "b", level: 1 }, { id: "b1", level: 2 }
+  ];
+  assert.deepEqual(visibleHeadingIndices(headings, new Set()), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(visibleHeadingIndices(headings, new Set(["a1"])), [0, 1, 3, 4, 5]);
+  assert.deepEqual(visibleHeadingIndices(headings, new Set(["a"])), [0, 4, 5]);
+  assert.deepEqual(visibleHeadingIndices(headings, new Set(["a1x", "b1"])), [0, 1, 2, 3, 4, 5]);
 });

@@ -315,6 +315,22 @@ export function headingTreeDepths(headings: HeadingNode[]): number[] {
   });
 }
 
+/** 标题树中未被折叠隐藏的标题下标，顺序与正文一致；折叠的标题自身仍可见。 */
+export function visibleHeadingIndices(headings: HeadingNode[], collapsed: ReadonlySet<string>): number[] {
+  const visible: number[] = [];
+  let hiddenBelowLevel: number | null = null;
+  headings.forEach((heading, index) => {
+    if (hiddenBelowLevel !== null) {
+      if (heading.level > hiddenBelowLevel) return;
+      hiddenBelowLevel = null;
+    }
+    visible.push(index);
+    const hasChildren = (headings[index + 1]?.level ?? 0) > heading.level;
+    if (hasChildren && collapsed.has(heading.id)) hiddenBelowLevel = heading.level;
+  });
+  return visible;
+}
+
 /** 返回所选标题的完整父标题链（包含自身），用于面包屑补全上下文。 */
 export function headingAncestorIds(headings: HeadingNode[], selectedId: string): string[] {
   const stack: HeadingNode[] = [];

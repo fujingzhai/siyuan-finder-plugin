@@ -2,6 +2,9 @@ import { Dialog } from "siyuan";
 import { listDocs, lsNotebooks } from "./api";
 import type { FinderTag, NotebookInfo, Settings } from "./types";
 import { escapeHTML, iconHTML, notebookIconHTML } from "./render";
+import { DEFAULT_SLIDE_RATIO, normalizeSlideRatio } from "./helpers";
+
+const SLIDE_RATIO_LABELS = ["上一级", "当前级", "下一级", "预览"];
 
 /** 简单文本输入对话框，取消返回 null。 */
 export function textPrompt(title: string, value = "", placeholder = ""): Promise<string | null> {
@@ -358,7 +361,7 @@ export function openSettingsDialog(
                 <input type="radio" name="zj-column-mode" value="slide"
                   ${settings.columnMode === "slide" ? "checked" : ""}>
                 <span>
-                  <strong>三栏模式</strong>
+                  <strong>Yazi 模式</strong>
                   <small>固定显示上一级、当前级、下一级，进出时整体平移。</small>
                 </span>
               </label>
@@ -392,6 +395,22 @@ export function openSettingsDialog(
                   <small>展开一篇文档时收起同级的其他分支，只保留当前路径。</small>
                 </span>
               </label>
+            </div>
+            <div class="zj-settings-mode-options${settings.columnMode === "slide" ? "" : " zj-settings-mode-options--disabled"}" data-mode-options="slide">
+              <div class="zj-settings-subcaption">Yazi 模式设置</div>
+              <div class="b3-label zj-settings-option zj-settings-select-row">
+                <span>
+                  <strong>栏宽比例</strong>
+                  <small>四栏宽度之比，拖动分界线时同步更新；默认 ${DEFAULT_SLIDE_RATIO.join(" : ")}。</small>
+                </span>
+                <span class="zj-settings-ratio">
+                  ${settings.slideRatio.map((part, index) => `${index ? `<span class="zj-settings-ratio-sep">:</span>` : ""}<label class="zj-settings-ratio-part">
+                    <input type="number" class="b3-text-field" data-slide-ratio="${index}" min="0.5" max="20" step="0.5" value="${part}"
+                      ${settings.columnMode === "slide" ? "" : "disabled"}>
+                    <small>${SLIDE_RATIO_LABELS[index]}</small>
+                  </label>`).join("")}
+                </span>
+              </div>
             </div>
             <div class="zj-settings-caption">预览显示</div>
             <label class="b3-label zj-settings-option zj-settings-select-row">
@@ -439,7 +458,7 @@ export function openSettingsDialog(
     dialog.element.querySelectorAll<HTMLElement>("[data-mode-options]").forEach((group) => {
       const disabled = group.dataset.modeOptions !== mode;
       group.classList.toggle("zj-settings-mode-options--disabled", disabled);
-      group.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((input) => {
+      group.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
         input.disabled = disabled;
       });
     });
@@ -461,6 +480,13 @@ export function openSettingsDialog(
     const fitAllColumns = dialog.element.querySelector<HTMLInputElement>("input[data-role=fit-all-columns]")?.checked ?? true;
     const autoCollapseSiblings = dialog.element.querySelector<HTMLInputElement>("input[data-role=auto-collapse-siblings]")?.checked ?? true;
     const previewFontValue = dialog.element.querySelector<HTMLSelectElement>("select[data-role=preview-font-scale]")?.value || "auto";
+    // 单项留空或无效时沿用原值，不让一个笔误把整组比例打回默认。
+    const slideRatio = normalizeSlideRatio(settings.slideRatio.map((part, index) => {
+      const value = Number.parseFloat(
+        dialog.element.querySelector<HTMLInputElement>(`input[data-slide-ratio="${index}"]`)?.value || ""
+      );
+      return Number.isFinite(value) && value > 0 ? value : part;
+    }));
     const columnMode = (
       dialog.element.querySelector<HTMLInputElement>("input[name=zj-column-mode]:checked")?.value || "all"
     ) as Settings["columnMode"];
@@ -471,6 +497,7 @@ export function openSettingsDialog(
       showHeadings,
       fitAllColumns,
       autoCollapseSiblings,
+      slideRatio,
       previewFontScale: previewFontValue === "auto" ? "auto" : Number(previewFontValue),
       rootMode: persistentRoots ? "persistentRoots" : "finder",
       columnMode

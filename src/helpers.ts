@@ -120,8 +120,8 @@ export function normalizeColumnMode(value: unknown, _legacyLimit?: unknown): Col
 }
 
 /**
- * 三栏模式的三栏各显示哪一层：当前项所在层居中，左右各一层。
- * 文档链为空时当前项是笔记本（或标签），记作 -1 层；比它更浅的层留空。
+ * Yazi 模式的三栏各显示哪一层：当前项所在层居中，左右各一层。
+ * 文档链为空时当前项是笔记本（或标签），记作 -1 层；更浅的 -2 层是工作空间（或标签根）。
  */
 export function slideColumnLevels(chainLength: number): [number, number, number] {
   const current = chainLength - 1;
@@ -133,6 +133,27 @@ export function slideEntryIndex(ids: string[], remembered?: string): number {
   if (!ids.length) return -1;
   const index = remembered ? ids.indexOf(remembered) : -1;
   return index >= 0 ? index : 0;
+}
+
+/** Yazi 模式上一级、当前级、下一级与预览的默认宽度比：当前级与下一级等宽，平移时标题截断不变。 */
+export const DEFAULT_SLIDE_RATIO = [2, 3, 3, 6];
+
+const roundTenth = (value: number): number => Math.round(value * 10) / 10;
+
+/** 四个 0.5–20 之间的数（保留一位小数）；任何一项无效时整体回到默认比例。 */
+export function normalizeSlideRatio(value: unknown): number[] {
+  if (!Array.isArray(value) || value.length !== 4) return [...DEFAULT_SLIDE_RATIO];
+  const parts = value.map((part) => typeof part === "number" ? part : Number.parseFloat(String(part)));
+  if (parts.some((part) => !Number.isFinite(part) || part <= 0)) return [...DEFAULT_SLIDE_RATIO];
+  return parts.map((part) => roundTenth(Math.min(20, Math.max(0.5, part))));
+}
+
+/** 拖动分界线后按实际宽度换算比例，并保持原来的总份数，数字不至于变成百分比那样的长串。 */
+export function slideRatioFromWidths(widths: number[], previous: number[]): number[] {
+  const total = widths.reduce((sum, width) => sum + Math.max(0, width), 0);
+  const units = previous.reduce((sum, part) => sum + part, 0);
+  if (widths.length !== 4 || total <= 0 || units <= 0) return normalizeSlideRatio(previous);
+  return normalizeSlideRatio(widths.map((width) => (Math.max(0, width) / total) * units));
 }
 
 /** 双击的第二下若因栏位平移落到别的条目上，仍应算作对第一下条目的双击。 */

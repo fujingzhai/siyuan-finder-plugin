@@ -1,6 +1,6 @@
 import type { Plugin } from "siyuan";
 import type { FinderTag, SortBy, SortPref, Settings, StoreData } from "./types";
-import { normalizeColumnMode } from "./helpers";
+import { DEFAULT_SLIDE_RATIO, normalizeColumnMode, normalizeSlideRatio } from "./helpers";
 
 const DATA_FILE = "finder.json";
 
@@ -17,6 +17,7 @@ const DEFAULT_DATA: StoreData = {
     rootMode: "finder",
     columnMode: "all",
     autoCollapseSiblings: true,
+    slideRatio: [...DEFAULT_SLIDE_RATIO],
     fitAllColumns: true,
     showHeadings: false,
     previewFontScale: "auto"
@@ -48,6 +49,7 @@ export class Store {
     const settings = { ...DEFAULT_DATA.settings, ...rawSettings };
     settings.columnMode = normalizeColumnMode(rawSettings.columnMode, rawSettings.columnLimit);
     settings.autoCollapseSiblings = rawSettings.autoCollapseSiblings !== false;
+    settings.slideRatio = normalizeSlideRatio(rawSettings.slideRatio);
     settings.previewFontScale = typeof rawSettings.previewFontScale === "number"
       ? Math.min(100, Math.max(70, Math.round(rawSettings.previewFontScale)))
       : "auto";
@@ -122,6 +124,7 @@ export class Store {
   updateSettings(patch: Partial<Settings>): void {
     this.data.settings = { ...this.data.settings, ...patch };
     this.data.settings.columnMode = normalizeColumnMode(this.data.settings.columnMode);
+    this.data.settings.slideRatio = normalizeSlideRatio(this.data.settings.slideRatio);
     this.save();
   }
 

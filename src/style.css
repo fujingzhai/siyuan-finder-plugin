@@ -265,10 +265,6 @@
   background: var(--b3-list-hover);
 }
 
-.zj-tag-row--active {
-  color: var(--b3-theme-primary);
-  background: var(--b3-theme-primary-lightest);
-}
 
 .zj-tag-dot {
   display: inline-block;
@@ -549,6 +545,31 @@
   width: 260px;
 }
 
+/* Yazi 模式最顶层时左栏的工作空间（或标签根）：与笔记本栏同底色，行位与笔记本行对齐。 */
+.zj-slide-root-col {
+  background: color-mix(in srgb, var(--b3-theme-surface) 46%, var(--b3-theme-background));
+}
+
+.zj-slide-root {
+  height: 28px;
+  margin: 2px 1px 0;
+  padding: 0 5px 0 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--b3-border-radius);
+  font-size: 13px;
+  cursor: default;
+  user-select: none;
+}
+
+.zj-slide-root-icon {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
 .zj-tree-col--gliding {
   transition: width 0.18s ease, flex-basis 0.18s ease;
 }
@@ -654,13 +675,6 @@
   background: var(--b3-list-hover);
 }
 
-.zj-nbcell--active {
-  color: var(--b3-theme-primary);
-}
-
-.zj-nbcell--active .zj-nbrow {
-  background: var(--b3-theme-primary-lightest);
-}
 
 .zj-root-doc {
   min-width: 0;
@@ -725,16 +739,42 @@
   background: var(--b3-list-hover);
 }
 
-/* 保留父级路径的高亮，并与右侧正在预览的文档区分。 */
+/*
+ * 选中高亮分两级：当前项（正在预览、方向键所在）用思源主色实底，一眼可见；
+ * 来处（祖先路径、已进入的笔记本或标签）用同色系中等浅底，层次分明而不抢当前项。
+ */
 .zj-item--selected,
-.zj-item--selected:hover {
-  background: color-mix(in srgb, var(--b3-theme-primary-lightest) 48%, transparent);
-  color: color-mix(in srgb, var(--b3-theme-primary) 75%, var(--b3-theme-on-background));
+.zj-item--selected:hover,
+.zj-nbcell--active .zj-nbrow,
+.zj-nbcell--active:hover .zj-nbrow,
+.zj-tag-row--active,
+.zj-tag-row--active:hover,
+.zj-slide-root {
+  background: color-mix(in srgb, var(--b3-theme-primary) 16%, transparent);
+  color: color-mix(in srgb, var(--b3-theme-primary) 78%, var(--b3-theme-on-background));
 }
 
-.zj-item--active {
-  background: color-mix(in srgb, var(--b3-theme-primary-lightest) 72%, transparent);
-  color: var(--b3-theme-primary);
+.zj-item--active,
+.zj-item--active:hover,
+.zj-nbcell--current .zj-nbrow,
+.zj-nbcell--current:hover .zj-nbrow,
+.zj-tag-row--current,
+.zj-tag-row--current:hover {
+  background: var(--b3-theme-primary);
+  color: var(--b3-theme-on-primary);
+}
+
+.zj-item--active .zj-item-sub,
+.zj-item--active .zj-item-count,
+.zj-item--active .zj-tree-toggle,
+.zj-nbcell--current .zj-item-count,
+.zj-tag-row--current .zj-tag-count {
+  color: color-mix(in srgb, var(--b3-theme-on-primary) 80%, transparent);
+}
+
+.zj-item--active .zj-tag-dot,
+.zj-tag-row--current .zj-tag-dot {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--b3-theme-on-primary) 85%, transparent);
 }
 
 .zj-item--dragging {
@@ -867,6 +907,7 @@
   outline-offset: 1px;
   border-radius: 3px;
   background: var(--b3-theme-background);
+  color: var(--b3-theme-on-background);
   text-overflow: clip;
   cursor: text;
 }
@@ -1646,6 +1687,32 @@
 
 .zj-settings-select-row > span {
   flex: 1;
+}
+
+.zj-settings-select-row > .zj-settings-ratio {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.zj-settings-ratio-part {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.zj-settings-option .zj-settings-ratio-part input {
+  width: 48px;
+  margin: 0;
+  padding: 3px 4px;
+  text-align: center;
+}
+
+.zj-settings-ratio-sep {
+  padding-top: 4px;
+  color: var(--b3-theme-on-surface-light);
 }
 
 .zj-settings-select-row .b3-select {

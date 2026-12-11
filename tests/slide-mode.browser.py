@@ -1,4 +1,4 @@
-"""Browser regression for the slide (three-column) mode against the built plugin, without a live SiYuan workspace.
+"""Browser regression for the Yazi (slide) mode against the built plugin, without a live SiYuan workspace.
 
 From the repository root after building:
   browser run -c "dist = Path('$PWD/dist'); exec(Path('$PWD/tests/slide-mode.browser.py').read_text())"
@@ -114,21 +114,32 @@ def press(page, key):
     page.locator(".zj").press(key)
 
 
+def ratio_of(widths):
+    unit = widths[0] / 2
+    return [round(width / unit, 1) for width in widths]
+
+
+def settings_ratio(page):
+    return page.evaluate("mw:() => [...window.finderPlugin.apps][0].store.data.settings.slideRatio")
+
+
 passed = []
 with playwright_page() as page:
     open_finder(page, {"columnMode": "slide"})
     assert page.locator(".zj-slide-col").count() == 3
-    assert page.locator(".zj-slide-col--parent.zj-slide-blank").count() == 1
-    assert page.locator(".zj-slide-col--current .zj-nbcell--active").count() == 1
+    assert page.locator(".zj-slide-col--parent .zj-slide-root").inner_text().strip() == "工作空间"
+    assert page.locator(".zj-slide-col--current .zj-nbcell--current").count() == 1
     assert page.locator(".zj-preview.zj-preview--empty").count() == 1
     base = geometry(page)
-    passed.append("笔记本层：左栏留空、中栏笔记本、右栏一级文档，空预览占位")
+    assert all(abs(a - b) <= 0.1 for a, b in zip(ratio_of([w for _, w in base]), [2, 3, 3, 6])), base
+    passed.append("笔记本层：左栏为工作空间、中栏笔记本实色高亮、右栏一级文档；四栏按 2:3:3:6 分配")
 
     item(page, "child", "alpha").click()
     wait_active(page, "alpha")
     item(page, "child", "deep").wait_for()
     wait_preview(page, "alpha")
     assert page.locator(".zj-slide-col--parent .zj-nbcell--active").count() == 1
+    assert page.locator(".zj-slide-col--parent .zj-nbcell--current").count() == 0
     assert geometry(page) == base, (geometry(page), base)
     passed.append("点右栏进入：三栏左移一格，栏宽与预览位置不变")
 
@@ -158,8 +169,8 @@ with playwright_page() as page:
     press(page, "ArrowLeft")
     wait_active(page, "alpha")
     press(page, "ArrowLeft")
-    page.locator(".zj-slide-col--current .zj-nbcell--active").wait_for()
-    assert page.locator(".zj-slide-col--parent.zj-slide-blank").count() == 1
+    page.locator(".zj-slide-col--current .zj-nbcell--current").wait_for()
+    assert page.locator(".zj-slide-col--parent .zj-slide-root").count() == 1
     press(page, "ArrowRight")
     wait_active(page, "alpha")
     assert geometry(page) == base
@@ -188,9 +199,50 @@ with playwright_page() as page:
 
     page.locator(".zj").press("t")
     page.locator(".zj-slide-col--current.zj-tag-col").wait_for()
-    assert page.locator(".zj-slide-col--parent.zj-slide-blank").count() == 1
+    assert page.locator(".zj-slide-col--parent .zj-slide-root").inner_text().strip() == "文档标签"
     assert page.locator(".zj-slide-col--child.zj-slide-blank").count() == 1
     assert geometry(page) == base
-    passed.append("标签浏览沿用三栏，标签栏居中")
+    passed.append("标签浏览沿用三栏，标签栏居中，左栏为文档标签")
+
+    # 方向键不必先点面板：访达所在窗口是思源的聚焦面板时接管，侧栏等其他面板聚焦时不接管。
+    open_finder(page, {"columnMode": "slide"})
+    item(page, "child", "alpha").click()
+    wait_active(page, "alpha")
+    page.evaluate("""mw:() => {
+      const main = document.querySelector('main');
+      const wnd = document.createElement('div');
+      wnd.className = 'layout__wnd';
+      wnd.style.height = '100%';
+      main.before(wnd);
+      wnd.appendChild(main);
+      document.activeElement.blur();
+    }""")
+    page.keyboard.press("ArrowDown")
+    page.wait_for_timeout(200)
+    assert active(page) == "alpha"
+    page.evaluate("mw:() => document.querySelector('.layout__wnd').classList.add('layout__wnd--active')")
+    page.keyboard.press("ArrowDown")
+    wait_active(page, "beta")
+    page.evaluate("mw:() => document.activeElement.blur()")
+    page.keyboard.press("ArrowRight")
+    wait_active(page, "betaChild")
+    passed.append("方向键：所在窗口聚焦时无需先点面板，其他面板聚焦时不接管")
+
+    # 拖动分界线改写比例：当前级与下一级之间右移 60px。
+    handle = page.locator(".zj-col-resizer").nth(1).bounding_box()
+    x, y = handle["x"] + handle["width"] / 2, handle["y"] + 200
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 30, y)
+    page.mouse.move(x + 60, y)
+    page.mouse.up()
+    page.wait_for_timeout(100)
+    ratio = settings_ratio(page)
+    assert ratio[0] == 2 and ratio[3] == 6 and ratio[1] > 3 and ratio[2] < 3 and abs(ratio[1] + ratio[2] - 6) < 0.15, ratio
+    widths = [w for _, w in geometry(page)]
+    assert all(abs(a - b) <= 0.15 for a, b in zip(ratio_of(widths), ratio)), (widths, ratio)
+    page.locator(".zj-col-resizer").nth(1).dblclick()
+    assert settings_ratio(page) == [2, 3, 3, 6]
+    passed.append("拖动分界线改写四栏比例，双击恢复默认")
 
 print("PASS:", "；".join(passed))

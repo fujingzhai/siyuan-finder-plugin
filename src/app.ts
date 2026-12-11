@@ -9,6 +9,7 @@ import { reconcileNativeTreeIcons, syncNativeTreeIcon } from "./native-tree";
 import { destroyLocalGraph, drawLocalGraph } from "./graph";
 import { assignTagsDialog, editTagDialog, openSettingsDialog, pickMoveTarget, TAG_COLORS, textPrompt } from "./dialogs";
 import {
+  DEFAULT_SLIDE_RATIO,
   clampScrollablePreviewWidth,
   defaultHeadingPaneWidth,
   expandedLevelForChain,
@@ -32,6 +33,7 @@ import {
   shouldShowInlineChildren,
   slideColumnLevels,
   slideEntryIndex,
+  slideRatioFromWidths,
   toggleTreeOpenKeys,
   treePathKeys,
   treeRowKey,
@@ -72,13 +74,8 @@ const ROOT_GRID_SCROLL_KEY = "__root_grid__";
 const TREE_INDENT = 16;
 const TREE_BASE_WIDTH = 260;
 
-/** 三栏模式按位置而非内容定宽：无论哪一层滑进来，三栏宽度都不变。 */
+/** Yazi 模式按位置而非内容定宽：无论哪一层滑进来，三栏与预览都按同一组比例分配。 */
 const SLIDE_ROLES = ["parent", "current", "child"] as const;
-const SLIDE_DEFAULT_WIDTHS: Record<(typeof SLIDE_ROLES)[number], number> = {
-  parent: 200,
-  current: 260,
-  child: 220
-};
 
 export class FinderApp {
   private app: App;
@@ -132,9 +129,9 @@ export class FinderApp {
   private treeOpen = new Set<string>();
   /** 读取过的子文档，键为父文档 id；树形收起后再展开、三栏进出层级时都可立即显示。 */
   private treeChildren = new Map<string, DocItem[]>();
-  /** 三栏模式中每个父级上次停留的子项，键为笔记本 id、标签键或父文档 id。 */
+  /** Yazi 模式中每个父级上次停留的子项，键为笔记本 id、标签键或父文档 id。 */
   private slideCursor = new Map<string, string>();
-  /** 三栏模式点击引起平移后，第二击可能落到滑进来的别的条目上，须仍算作双击。 */
+  /** Yazi 模式点击引起平移后，第二击可能落到滑进来的别的条目上，须仍算作双击。 */
   private slideClick: { at: number; x: number; y: number; open: (() => void) | null } | null = null;
   /** 树形重绘后把被操作的行留在原来的屏幕位置；上方分支收起时尽量以滚动抵消。 */
   private treeScrollAnchor: { key: string; top: number } | null = null;
@@ -191,7 +188,6 @@ export class FinderApp {
     this.root.classList.add("zj");
     // 面板可聚焦：点击面板后即可用方向键导航（↑↓同栏移动，←→跨层级）
     this.root.tabIndex = 0;
-    this.root.addEventListener("keydown", this.onKeyDown);
     this.root.addEventListener("pointerdown", this.focusPanel);
     this.root.addEventListener("focusout", this.onFocusOut);
     this.root.addEventListener("click", this.onSlideClickCapture, true);
@@ -203,7 +199,6 @@ export class FinderApp {
   }
 
   destroy(): void {
-    this.root.removeEventListener("keydown", this.onKeyDown);
     this.root.removeEventListener("pointerdown", this.focusPanel);
     this.root.removeEventListener("focusout", this.onFocusOut);
     this.root.removeEventListener("click", this.onSlideClickCapture, true);
@@ -338,7 +333,7 @@ export class FinderApp {
     return this.columnMode() === "slide";
   }
 
-  /** 树形与三栏只读当前笔记本的一级文档；展开模式另看常驻设置。 */
+  /** 树形与 Yazi 模式只读当前笔记本的一级文档；展开模式另看常驻设置。 */
   private singleNotebookRoots(): boolean {
     return this.finderMode() || this.columnMode() !== "all";
   }
@@ -630,10 +625,12 @@ export class FinderApp {
     }
     // 思源的父文档本身也有正文（不同于访达的文件夹），因此选中即预览，不分叶子与否
     const tail = this.currentDocument();
-    // 三栏模式没有可预览的文档时也保留空白预览，版面不因层级变化而增减栏位。
+    // Yazi 模式没有可预览的文档时也保留空白预览，版面不因层级变化而增减栏位。
     if (tail || mode === "slide") {
       // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
       const preview = this.ensurePreviewPanel();
+      // 预览节点跨模式复用：离开 Yazi 模式时清掉按比例设置的 flex，宽度随后由各模式重新绑定。
+      if (mode !== "slide") preview.style.removeProperty("flex");
       if (tail) {
         const headings = this.store.data.settings.showHeadings
           ? (this.headingLists.get(tail.id) || [])
@@ -686,7 +683,7 @@ export class FinderApp {
       this.root.querySelector(`[data-heading-id="${this.selectedHeadingId}"]`)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-    // 三栏平移后，左栏的来处同样要在视野内；它可能是首次出现、尚无滚动记忆的列表。
+    // Yazi 模式平移后，左栏的来处同样要在视野内；它可能是首次出现、尚无滚动记忆的列表。
     if (revealSelection && mode === "slide") {
       this.root.querySelector(".zj-slide-col--parent :is(.zj-item--selected, .zj-nbcell--active, .zj-tag-row--active)")
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -764,6 +761,17 @@ export class FinderApp {
     window.setTimeout(done, 300);
   }
 
+  /** 上一级、当前级、下一级与预览按设置的比例分配面板宽度。 */
+  private applySlideRatio(panes: HTMLElement[]): void {
+    const ratio = this.store.data.settings.slideRatio;
+    panes.forEach((pane, index) => {
+      pane.style.removeProperty("width");
+      pane.style.removeProperty("flex-grow");
+      pane.style.removeProperty("flex-shrink");
+      pane.style.flex = `${ratio[index] ?? 1} 1 0px`;
+    });
+  }
+
   private beginWidthResize(finish: () => void): void {
     this.resizeCleanup?.();
     this.widthResizing = true;
@@ -788,6 +796,7 @@ export class FinderApp {
       )
     );
     const paneCount = panes.length;
+    const slide = this.slideMode() && paneCount === 4;
     panes.forEach((pane) => {
       // 拖拽时会临时锁住全部 flex；无论上一轮如何结束，每次绑定都先恢复各栏自身的布局规则。
       pane.style.removeProperty("flex-grow");
@@ -795,12 +804,11 @@ export class FinderApp {
       const key = this.paneWidthKey(pane, paneCount);
       pane.dataset.widthKey = key;
       const stored = this.store.columnWidth(key);
-      const slideRole = pane.dataset.slideRole as (typeof SLIDE_ROLES)[number] | undefined;
-      if (pane.classList.contains("zj-tree-col")) {
+      if (slide) {
+        // Yazi 模式四栏按比例分配整块面板，不沿用笔记本栏、标签栏各自的宽度，平移时分界线纹丝不动。
+        return;
+      } else if (pane.classList.contains("zj-tree-col")) {
         this.setPaneWidth(pane, (stored || TREE_BASE_WIDTH) + this.paneWidthExtra(pane));
-      } else if (slideRole) {
-        // 三栏按位置定宽，不沿用笔记本栏、标签栏各自的默认宽度，平移时分界线纹丝不动。
-        this.setPaneWidth(pane, stored || SLIDE_DEFAULT_WIDTHS[slideRole]);
       } else if (this.columnMode() !== "all" && pane.classList.contains("zj-preview")) {
         // 树形模式由树形栏决定分界，预览只占剩余空间，才能随层级加深逐级收窄。
         // 预览节点跨渲染复用，须清掉展开模式或拖动留下的内联宽度。
@@ -811,12 +819,14 @@ export class FinderApp {
       }
       if (pane.classList.contains("zj-root-pair")) this.bindRootPairWidth(pane);
     });
+    // 须在上面统一清除 flex 之后再按比例设置，否则比例会被清掉。
+    if (slide) this.applySlideRatio(panes);
 
     panes.slice(0, -1).forEach((left, index) => {
       const right = panes[index + 1];
       const handle = document.createElement("div");
       handle.className = "zj-col-resizer";
-      handle.title = "拖动调整栏宽；双击恢复两侧默认";
+      handle.title = slide ? "拖动调整栏宽比例；双击恢复默认比例" : "拖动调整栏宽；双击恢复两侧默认";
       left.after(handle);
       handle.addEventListener("pointerdown", (event) => {
         if (event.button !== 0) return;
@@ -848,6 +858,18 @@ export class FinderApp {
           window.removeEventListener("pointerup", finish);
           window.removeEventListener("pointercancel", finish);
           window.removeEventListener("blur", finish);
+          if (slide) {
+            // 比例是唯一来源：拖动结果折算回比例，设置里看到的就是眼前的宽度。
+            this.store.updateSettings({
+              slideRatio: slideRatioFromWidths(
+                panes.map((pane) => pane.getBoundingClientRect().width),
+                this.store.data.settings.slideRatio
+              )
+            });
+            this.applySlideRatio(panes);
+            this.endWidthResize();
+            return;
+          }
           this.store.setColumnWidths(panes.flatMap((pane) => pane.dataset.widthKey
             ? [[
               pane.dataset.widthKey,
@@ -871,6 +893,11 @@ export class FinderApp {
         event.preventDefault();
         event.stopPropagation();
         this.resizeCleanup?.();
+        if (slide) {
+          this.store.updateSettings({ slideRatio: [...DEFAULT_SLIDE_RATIO] });
+          this.applySlideRatio(panes);
+          return;
+        }
         const leftKey = left.dataset.widthKey;
         const rightKey = right.dataset.widthKey;
         if (leftKey) this.store.clearColumnWidth(leftKey);
@@ -1268,7 +1295,8 @@ export class FinderApp {
     if (!tags.length) list.innerHTML = `<div class="zj-empty">显示的笔记本中还没有文档标签</div>`;
     for (const tag of tags) {
       const row = document.createElement("div");
-      row.className = `zj-tag-row${tag.id === this.activeTagId ? " zj-tag-row--active" : ""}`;
+      const activeTag = tag.id === this.activeTagId;
+      row.className = `zj-tag-row${activeTag ? " zj-tag-row--active" : ""}${activeTag && !this.chain.length ? " zj-tag-row--current" : ""}`;
       row.dataset.tagId = tag.id;
       row.innerHTML = `<span class="zj-tag-dot" style="--zj-tag-color:${tag.color}"></span><span class="zj-tag-name" title="${escapeHTML(tag.name)}">${escapeHTML(tag.name)}</span><span class="zj-tag-count">${this.docsForTag(tag.name).length}</span>`;
       row.addEventListener("click", (event) => {
@@ -1666,7 +1694,11 @@ export class FinderApp {
     const el = document.createElement("div");
     el.className = "zj-nbcell";
     el.dataset.nbId = nb.id;
-    if (nb.id === this.activeNotebook) el.classList.add("zj-nbcell--active");
+    if (nb.id === this.activeNotebook) {
+      el.classList.add("zj-nbcell--active");
+      // 尚未进入文档时笔记本本身就是当前项，用实色高亮；进入后退为来处的浅色。
+      if (!this.chain.length && this.navigationSource === "tree") el.classList.add("zj-nbcell--current");
+    }
     el.innerHTML = `
       <span class="zj-nbrow">
         ${notebookIconHTML(nb)}
@@ -1674,7 +1706,7 @@ export class FinderApp {
         ${count === null ? "" : `<span class="zj-item-count">${count}</span>`}
       </span>`;
     el.addEventListener("click", (event) => {
-      // 三栏模式下笔记本栏在左栏时，点击会使三栏右移。
+      // Yazi 模式下笔记本栏在左栏时，点击会使三栏右移。
       if (this.slideMode() && this.chain.length) {
         this.markSlideClick(event, this.boxDocEnabled ? () => api.openDoc(this.app, nb.id) : null);
       }
@@ -1966,8 +1998,8 @@ export class FinderApp {
   }
 
   /**
-   * 三栏模式：上一级、当前级、下一级三栏位置与宽度固定，进出层级时内容整体平移。
-   * 第 -1 层是笔记本栏（标签浏览时为标签栏），更浅的层留空；当前项是叶子时下一级只留新建入口。
+   * Yazi 模式：上一级、当前级、下一级三栏位置与宽度固定，进出层级时内容整体平移。
+   * 第 -1 层是笔记本栏（标签浏览时为标签栏），-2 层是工作空间（或标签根）；当前项是叶子时下一级只留新建入口。
    */
   private buildSlideColumns(): HTMLElement[] {
     return slideColumnLevels(this.chain.length).map((level, index) => {
@@ -1982,7 +2014,8 @@ export class FinderApp {
 
   private buildSlideColumn(level: number): HTMLElement {
     if (level === -1) return this.navigationSource === "tags" ? this.buildTagColumn() : this.buildNotebookColumn();
-    if (level < -1 || (level === 0 && this.navigationSource === "tags" && !this.activeTagId)) {
+    if (level === -2) return this.buildSlideRootColumn();
+    if (level < -2 || (level === 0 && this.navigationSource === "tags" && !this.activeTagId)) {
       return this.buildBlankColumn();
     }
     const ctx = this.contextAtLevel(level);
@@ -2004,6 +2037,33 @@ export class FinderApp {
     return col;
   }
 
+  /**
+   * 笔记本之上的一层：工作空间（标签浏览时为标签根），作为笔记本栏的来处高亮显示，
+   * 让最顶层时左栏同样有所指，而不是一块空白。
+   */
+  private buildSlideRootColumn(): HTMLElement {
+    const tags = this.navigationSource === "tags";
+    const name = tags ? "文档标签" : this.workspaceName();
+    const col = document.createElement("div");
+    col.className = "zj-col zj-slide-root-col";
+    col.innerHTML = `
+      <div class="zj-list">
+        <div class="zj-slide-root" title="${escapeHTML(name)}">
+          <svg class="zj-slide-root-icon"><use xlink:href="#${tags ? "iconTags" : "iconWorkspace"}"></use></svg>
+          <span class="zj-item-title">${escapeHTML(name)}</span>
+        </div>
+      </div>
+      <div class="zj-footer"></div>`;
+    return col;
+  }
+
+  /** 思源左上角显示的就是工作空间目录名；读不到时用通称。 */
+  private workspaceName(): string {
+    const siyuan = (window as unknown as { siyuan?: { config?: { system?: { workspaceDir?: string } } } }).siyuan;
+    const dir = siyuan?.config?.system?.workspaceDir || "";
+    return dir.split(/[\\/]/).filter(Boolean).pop() || "工作空间";
+  }
+
   private buildBlankColumn(): HTMLElement {
     const col = document.createElement("div");
     col.className = "zj-col zj-slide-blank";
@@ -2011,7 +2071,7 @@ export class FinderApp {
     return col;
   }
 
-  /** 三栏模式点击了左栏或右栏的条目：记下位置，供平移后落到别处的第二击识别为双击。 */
+  /** Yazi 模式点击了左栏或右栏的条目：记下位置，供平移后落到别处的第二击识别为双击。 */
   private markSlideClick(event: MouseEvent, open: (() => void) | null): void {
     this.slideClick = { at: performance.now(), x: event.clientX, y: event.clientY, open };
   }
@@ -2027,7 +2087,7 @@ export class FinderApp {
     previous.open?.();
   };
 
-  /** 三栏模式进入某一父级时落在哪个子项。 */
+  /** Yazi 模式进入某一父级时落在哪个子项。 */
   private slideEntryItem(parentKey: string, items: DocItem[]): DocItem | undefined {
     if (!this.slideMode()) return items[0];
     return items[slideEntryIndex(items.map((item) => item.id), this.slideCursor.get(parentKey))];
@@ -2524,7 +2584,7 @@ export class FinderApp {
       }
       return;
     }
-    // ArrowRight：进入子级（选中第一个子文档；三栏模式回到上次停留的子文档）
+    // ArrowRight：进入子级（选中第一个子文档；Yazi 模式回到上次停留的子文档）
     const tail = this.chain[this.chain.length - 1];
     const entry = this.slideEntryItem(tail.id, this.displayedColumn(this.chain.length));
     if (entry) {
@@ -2532,8 +2592,35 @@ export class FinderApp {
     }
   };
 
-  /** 单键 S/F/T/I 仅在可见访达页签的非编辑状态生效。 */
+  /**
+   * 方向键不要求先点一下面板：与思源自身一致，访达所在窗口是当前聚焦的面板、且没有在输入时即可使用；
+   * 侧栏文档树等其他面板聚焦时，方向键仍归它们。
+   */
+  private arrowNavigationReady(event: KeyboardEvent): boolean {
+    const bounds = this.root.getBoundingClientRect();
+    if (!this.root.isConnected || bounds.width <= 0 || bounds.height <= 0) return false;
+    if (document.querySelector(".b3-dialog, #commonMenu:not(.fn__none)")) return false;
+    // 隐藏页签里残留焦点的编辑器不算正在输入。
+    const typing = (el: EventTarget | null) => el instanceof Element
+      && !!el.closest("input, textarea, select, [contenteditable=true]")
+      && el.getClientRects().length > 0;
+    if (typing(event.target) || typing(document.activeElement)) return false;
+    if (this.root.contains(document.activeElement)) return true;
+    const wnd = this.root.closest(".layout__wnd");
+    return !wnd || wnd.classList.contains("layout__wnd--active");
+  }
+
+  /** 单键 S/F/T/I 仅在可见访达页签的非编辑状态生效；方向键另按思源的面板焦点判断。 */
   private onPanelShortcutKeyDown = (event: KeyboardEvent): void => {
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+      if (!this.arrowNavigationReady(event)) return;
+      this.onKeyDown(event);
+      // 接管后把焦点交给面板，此后的按键与焦点样式都落在访达上。
+      if (event.defaultPrevented && !this.root.contains(document.activeElement)) {
+        this.root.focus({ preventScroll: true });
+      }
+      return;
+    }
     const bounds = this.root.getBoundingClientRect();
     if (!this.root.isConnected || bounds.width <= 0 || bounds.height <= 0) return;
     const settingsShortcut = isSettingsShortcut(event);
@@ -2631,7 +2718,7 @@ export class FinderApp {
     this.expandedColumnLevel = this.minimumDocumentLevel();
     this.collapseTreeForNewPlace();
     this.store.setLastNotebook(id);
-    // 三栏退回笔记本层时，一级文档已在手，先平移再后台核对，不等接口往返。
+    // Yazi 模式退回笔记本层时，一级文档已在手，先平移再后台核对，不等接口往返。
     if (this.slideMode() && this.rootLists.has(id)) this.render(true);
     if (this.singleNotebookRoots() || this.boxDocEnabled) {
       void this.fullRefresh(revealSelection || this.slideMode());
@@ -2662,12 +2749,12 @@ export class FinderApp {
     if (slide) {
       const parentKey = this.slideParentKey(level, item);
       if (parentKey) this.slideCursor.set(parentKey, item.id);
-      // 三栏平移后的左右两栏都应让当前路径可见。
+      // 平移后的左右两栏都应让当前路径可见。
       revealSelection = true;
     }
     this.chain = [...this.chain.slice(0, level), item];
     this.childLists = this.childLists.slice(0, level);
-    // 三栏的下一级先用读过的子文档占位，避免右栏先空后满。
+    // 下一级先用读过的子文档占位，避免右栏先空后满。
     const cachedChildren = slide && item.subFileCount > 0 ? this.treeChildren.get(item.id) : undefined;
     if (cachedChildren) this.childLists[level] = cachedChildren;
     this.selectedHeadingId = null;

@@ -62,8 +62,10 @@ export interface Settings {
   autoOpen: boolean;
   /** 顶层栏位：默认只常驻笔记本栏；persistentRoots 让一级笔记也共同常驻 */
   rootMode: "persistentRoots" | "finder";
-  /** 浏览方式：逐栏展开、在一栏中以树形原地展开，或固定三栏随层级平移。 */
+  /** 浏览方式：逐栏展开、在一栏中以树形原地展开，或 Yazi 模式（固定三栏随层级平移）。 */
   columnMode: "all" | "tree" | "slide";
+  /** Yazi 模式上一级、当前级、下一级与预览四栏的宽度比。 */
+  slideRatio: number[];
   /** 树形模式展开一行时收起同级的其他分支，只保留当前路径。 */
   autoCollapseSiblings: boolean;
   /** 展开模式是否把全部导航栏与预览压入面板；关闭时导航区横向滚动。 */

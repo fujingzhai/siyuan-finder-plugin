@@ -21,6 +21,8 @@ import {
   nextExpandedColumnLevel,
   nextTreeOpenKeys,
   normalizeColumnMode,
+  normalizeSlideRatio,
+  slideRatioFromWidths,
   previewLoadDelay,
   previewFontScale,
   resizePair,
@@ -324,4 +326,17 @@ test("slide mode treats a second click on the same spot as a double click", () =
   assert.equal(isSlideDoubleClick(first, 1300, 103, 204), true);
   assert.equal(isSlideDoubleClick(first, 1600, 100, 200), false);
   assert.equal(isSlideDoubleClick(first, 1200, 140, 200), false);
+});
+
+test("slide ratios keep four positive parts and fall back to the default", () => {
+  assert.deepEqual(normalizeSlideRatio(undefined), [2, 3, 3, 6]);
+  assert.deepEqual(normalizeSlideRatio([1, 2, 3]), [2, 3, 3, 6]);
+  assert.deepEqual(normalizeSlideRatio([1, 0, 3, 4]), [2, 3, 3, 6]);
+  assert.deepEqual(normalizeSlideRatio([1.26, "3", 40, 0.1]), [1.3, 3, 20, 0.5]);
+});
+
+test("dragged widths become a ratio on the previous number of units", () => {
+  assert.deepEqual(slideRatioFromWidths([200, 300, 300, 600], [2, 3, 3, 6]), [2, 3, 3, 6]);
+  assert.deepEqual(slideRatioFromWidths([200, 340, 260, 600], [2, 3, 3, 6]), [2, 3.4, 2.6, 6]);
+  assert.deepEqual(slideRatioFromWidths([0, 0, 0, 0], [1, 2, 2, 4]), [1, 2, 2, 4]);
 });

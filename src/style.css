@@ -571,16 +571,12 @@
 }
 
 /*
- * 「本文」栏：叶子文档的第三栏显示文档内部的大纲与信息。为与子文档列表明确区分，
- * 它不画右侧分界、不带底线，与预览连成同一块文档区；分节小标题标明内容，标题行不带文档图标。
+ * 叶子文档的第三栏显示该文档的大纲与信息。为与子文档列表明确区分，
+ * 它不画右侧分界，与预览连成同一块文档区；分节小标题标明内容，标题行不带文档图标。底部工具条保持常规样式。
  */
 .zj-col.zj-slide-doc {
   border-right-color: transparent;
   background: var(--b3-theme-background);
-}
-
-.zj-slide-doc .zj-footer {
-  border-top-color: transparent;
 }
 
 .zj-slide-doc-body {

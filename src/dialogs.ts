@@ -354,12 +354,20 @@ export function openSettingsDialog(
                   <small>在一栏中原地展开各层文档，层级越深，预览越窄。</small>
                 </span>
               </label>
+              <label class="b3-label zj-settings-mode zj-settings-browse-mode">
+                <input type="radio" name="zj-column-mode" value="slide"
+                  ${settings.columnMode === "slide" ? "checked" : ""}>
+                <span>
+                  <strong>三栏模式</strong>
+                  <small>固定显示上一级、当前级、下一级，进出时整体平移。</small>
+                </span>
+              </label>
             </div>
-            <div class="zj-settings-mode-options${settings.columnMode === "tree" ? " zj-settings-mode-options--disabled" : ""}" data-mode-options="all">
+            <div class="zj-settings-mode-options${settings.columnMode === "all" ? "" : " zj-settings-mode-options--disabled"}" data-mode-options="all">
               <div class="zj-settings-subcaption">展开模式设置</div>
               <label class="b3-label zj-settings-option">
                 <input type="checkbox" class="b3-switch fn__flex-center" data-role="fit-all-columns"
-                  ${settings.fitAllColumns ? "checked" : ""} ${settings.columnMode === "tree" ? "disabled" : ""}>
+                  ${settings.fitAllColumns ? "checked" : ""} ${settings.columnMode === "all" ? "" : "disabled"}>
                 <span>
                   <strong>整面板显示全部栏位</strong>
                   <small>关闭后导航栏保持宽度、可横向滚动，预览始终固定在右侧。</small>
@@ -367,7 +375,7 @@ export function openSettingsDialog(
               </label>
               <label class="b3-label zj-settings-option">
                 <input type="checkbox" class="b3-switch fn__flex-center" data-role="persistent-roots"
-                  ${settings.rootMode === "persistentRoots" ? "checked" : ""} ${settings.columnMode === "tree" ? "disabled" : ""}>
+                  ${settings.rootMode === "persistentRoots" ? "checked" : ""} ${settings.columnMode === "all" ? "" : "disabled"}>
                 <span>
                   <strong>笔记本与一级笔记常驻</strong>
                   <small>关闭时仅常驻笔记本，文档继续逐层展开。</small>

@@ -110,12 +110,41 @@ export function moveIdToEnd(ids: string[], id: string): string[] {
   return [...ids.filter((value) => value !== id), id];
 }
 
-export type ColumnMode = "all" | "tree";
+export type ColumnMode = "all" | "tree" | "slide";
 
 /** 兼容旧设置：已经移除的聚焦模式迁入树形模式，其余未知值回落为展开模式。 */
 export function normalizeColumnMode(value: unknown, _legacyLimit?: unknown): ColumnMode {
   if (value === "tree" || value === "single") return "tree";
+  if (value === "slide") return "slide";
   return "all";
+}
+
+/**
+ * 三栏模式的三栏各显示哪一层：当前项所在层居中，左右各一层。
+ * 文档链为空时当前项是笔记本（或标签），记作 -1 层；比它更浅的层留空。
+ */
+export function slideColumnLevels(chainLength: number): [number, number, number] {
+  const current = chainLength - 1;
+  return [current - 1, current, current + 1];
+}
+
+/** 进入下一层时落在上次停留的子项；记忆失效（已删除、移走）时回到第一项。 */
+export function slideEntryIndex(ids: string[], remembered?: string): number {
+  if (!ids.length) return -1;
+  const index = remembered ? ids.indexOf(remembered) : -1;
+  return index >= 0 ? index : 0;
+}
+
+/** 双击的第二下若因栏位平移落到别的条目上，仍应算作对第一下条目的双击。 */
+export function isSlideDoubleClick(
+  previous: { at: number; x: number; y: number } | null,
+  now: number,
+  x: number,
+  y: number
+): boolean {
+  if (!previous) return false;
+  const elapsed = now - previous.at;
+  return elapsed >= 0 && elapsed <= 500 && Math.hypot(x - previous.x, y - previous.y) <= 8;
 }
 
 /** 展开模式在已知文档链上应打开到哪一层主列表：父文档开出新栏，叶子留在上一栏。 */

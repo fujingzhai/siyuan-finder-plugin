@@ -20,6 +20,7 @@ import {
   isInfoShortcut,
   isSearchShortcut,
   isSettingsShortcut,
+  isSlideDoubleClick,
   isTagShortcut,
   moveIdToEnd,
   nextExpandedColumnLevel,
@@ -29,11 +30,14 @@ import {
   resizePair,
   selectionRevealSelector,
   shouldShowInlineChildren,
+  slideColumnLevels,
+  slideEntryIndex,
   toggleTreeOpenKeys,
   treePathKeys,
   treeRowKey,
   validateDocTitle
 } from "./helpers";
+import type { ColumnMode } from "./helpers";
 
 /** 一个文档列（或第二栏分区）的父级上下文 */
 interface ColumnCtx {
@@ -67,6 +71,14 @@ const ROOT_GRID_SCROLL_KEY = "__root_grid__";
 /** 树形模式每深一层的缩进；栏宽按同一步长右移，标题可用宽度保持不变。 */
 const TREE_INDENT = 16;
 const TREE_BASE_WIDTH = 260;
+
+/** 三栏模式按位置而非内容定宽：无论哪一层滑进来，三栏宽度都不变。 */
+const SLIDE_ROLES = ["parent", "current", "child"] as const;
+const SLIDE_DEFAULT_WIDTHS: Record<(typeof SLIDE_ROLES)[number], number> = {
+  parent: 200,
+  current: 260,
+  child: 220
+};
 
 export class FinderApp {
   private app: App;
@@ -118,8 +130,12 @@ export class FinderApp {
   private columnScrollTops = new Map<string, number>();
   /** 树形模式中展开的行（键为从根列表起的 id 路径）。 */
   private treeOpen = new Set<string>();
-  /** 树形模式读取过的子文档，键为父文档 id；收起后保留，再次展开可立即显示。 */
+  /** 读取过的子文档，键为父文档 id；树形收起后再展开、三栏进出层级时都可立即显示。 */
   private treeChildren = new Map<string, DocItem[]>();
+  /** 三栏模式中每个父级上次停留的子项，键为笔记本 id、标签键或父文档 id。 */
+  private slideCursor = new Map<string, string>();
+  /** 三栏模式点击引起平移后，第二击可能落到滑进来的别的条目上，须仍算作双击。 */
+  private slideClick: { at: number; x: number; y: number; open: (() => void) | null } | null = null;
   /** 树形重绘后把被操作的行留在原来的屏幕位置；上方分支收起时尽量以滚动抵消。 */
   private treeScrollAnchor: { key: string; top: number } | null = null;
   /** 展开模式当前已经打开到哪一层主列表；每栏同时预展下一层子文档。 */
@@ -178,6 +194,7 @@ export class FinderApp {
     this.root.addEventListener("keydown", this.onKeyDown);
     this.root.addEventListener("pointerdown", this.focusPanel);
     this.root.addEventListener("focusout", this.onFocusOut);
+    this.root.addEventListener("click", this.onSlideClickCapture, true);
     document.addEventListener("keydown", this.onPanelShortcutKeyDown, true);
     document.addEventListener("pointerdown", this.onDocumentPointerDown, true);
     this.root.innerHTML = `<div class="zj-loading">加载中…</div>`;
@@ -189,10 +206,12 @@ export class FinderApp {
     this.root.removeEventListener("keydown", this.onKeyDown);
     this.root.removeEventListener("pointerdown", this.focusPanel);
     this.root.removeEventListener("focusout", this.onFocusOut);
+    this.root.removeEventListener("click", this.onSlideClickCapture, true);
     document.removeEventListener("keydown", this.onPanelShortcutKeyDown, true);
     document.removeEventListener("pointerdown", this.onDocumentPointerDown, true);
     this.destroyed = true;
     this.lastItemClick = null;
+    this.slideClick = null;
     this.selectionSeq += 1;
     this.previewSeq += 1;
     window.clearTimeout(this.previewTimer);
@@ -307,7 +326,7 @@ export class FinderApp {
     return this.store.data.settings.rootMode === "finder";
   }
 
-  private columnMode(): "all" | "tree" {
+  private columnMode(): ColumnMode {
     return this.store.data.settings.columnMode;
   }
 
@@ -315,10 +334,19 @@ export class FinderApp {
     return this.columnMode() === "tree";
   }
 
-  /** -1 表示根文档仍缩进显示在笔记本栏中；常驻一级笔记模式与树形模式不使用这一层。 */
+  private slideMode(): boolean {
+    return this.columnMode() === "slide";
+  }
+
+  /** 树形与三栏只读当前笔记本的一级文档；展开模式另看常驻设置。 */
+  private singleNotebookRoots(): boolean {
+    return this.finderMode() || this.columnMode() !== "all";
+  }
+
+  /** -1 表示根文档仍缩进显示在笔记本栏中；只有仅常驻笔记本的展开模式使用这一层。 */
   private minimumDocumentLevel(): number {
     return this.boxDocEnabled && this.navigationSource === "tree"
-      && !this.treeMode() && this.finderMode() ? -1 : 0;
+      && this.columnMode() === "all" && this.finderMode() ? -1 : 0;
   }
 
   private currentDocument(): DocItem | undefined {
@@ -398,7 +426,7 @@ export class FinderApp {
       }
 
       // 常驻一级笔记模式需要全部根列表；访达与树形模式只读当前笔记本，避免十几个笔记本时无谓加载。
-      const loadTargets = this.finderMode() || this.treeMode()
+      const loadTargets = this.singleNotebookRoots()
         ? shown.filter((nb) => nb.id === this.activeNotebook)
         : shown;
       const [lists, taggedDocs, notebookDocs] = await Promise.all([
@@ -445,6 +473,7 @@ export class FinderApp {
           const children = await api.listDocs(hit.box, hit.path);
           if (seq !== this.loadSeq || this.destroyed) return;
           newChildLists.push(children);
+          this.treeChildren.set(hit.id, children);
         } else {
           break;
         }
@@ -567,7 +596,9 @@ export class FinderApp {
     columns.className = "zj-columns";
     const mode = this.columnMode();
     const navigationPanes: HTMLElement[] = [];
-    if (this.navigationSource === "tags") {
+    if (mode === "slide") {
+      navigationPanes.push(...this.buildSlideColumns());
+    } else if (this.navigationSource === "tags") {
       navigationPanes.push(this.buildTagColumn());
       if (this.activeTagId) {
         if (mode === "tree") {
@@ -599,14 +630,19 @@ export class FinderApp {
     }
     // 思源的父文档本身也有正文（不同于访达的文件夹），因此选中即预览，不分叶子与否
     const tail = this.currentDocument();
-    if (tail) {
-      const headings = this.store.data.settings.showHeadings
-        ? (this.headingLists.get(tail.id) || [])
-        : [];
+    // 三栏模式没有可预览的文档时也保留空白预览，版面不因层级变化而增减栏位。
+    if (tail || mode === "slide") {
       // 预览面板跨渲染常驻复用：只是把同一个节点重新挂回来，内容不动
       const preview = this.ensurePreviewPanel();
-      this.configurePreviewHeadings(tail, headings);
-      this.updatePreview(tail, this.currentHeading());
+      if (tail) {
+        const headings = this.store.data.settings.showHeadings
+          ? (this.headingLists.get(tail.id) || [])
+          : [];
+        this.configurePreviewHeadings(tail, headings);
+        this.updatePreview(tail, this.currentHeading());
+      } else {
+        this.resetPreview();
+      }
       if (mode === "all" && !this.store.data.settings.fitAllColumns) {
         this.buildScrollableColumns(columns, navigationPanes, preview, revealSelection);
       } else {
@@ -648,6 +684,11 @@ export class FinderApp {
     }
     if (revealSelection && this.selectedHeadingId) {
       this.root.querySelector(`[data-heading-id="${this.selectedHeadingId}"]`)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    // 三栏平移后，左栏的来处同样要在视野内；它可能是首次出现、尚无滚动记忆的列表。
+    if (revealSelection && mode === "slide") {
+      this.root.querySelector(".zj-slide-col--parent :is(.zj-item--selected, .zj-nbcell--active, .zj-tag-row--active)")
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
@@ -754,9 +795,13 @@ export class FinderApp {
       const key = this.paneWidthKey(pane, paneCount);
       pane.dataset.widthKey = key;
       const stored = this.store.columnWidth(key);
+      const slideRole = pane.dataset.slideRole as (typeof SLIDE_ROLES)[number] | undefined;
       if (pane.classList.contains("zj-tree-col")) {
         this.setPaneWidth(pane, (stored || TREE_BASE_WIDTH) + this.paneWidthExtra(pane));
-      } else if (this.treeMode() && pane.classList.contains("zj-preview")) {
+      } else if (slideRole) {
+        // 三栏按位置定宽，不沿用笔记本栏、标签栏各自的默认宽度，平移时分界线纹丝不动。
+        this.setPaneWidth(pane, stored || SLIDE_DEFAULT_WIDTHS[slideRole]);
+      } else if (this.columnMode() !== "all" && pane.classList.contains("zj-preview")) {
         // 树形模式由树形栏决定分界，预览只占剩余空间，才能随层级加深逐级收窄。
         // 预览节点跨渲染复用，须清掉展开模式或拖动留下的内联宽度。
         pane.style.removeProperty("width");
@@ -1226,7 +1271,10 @@ export class FinderApp {
       row.className = `zj-tag-row${tag.id === this.activeTagId ? " zj-tag-row--active" : ""}`;
       row.dataset.tagId = tag.id;
       row.innerHTML = `<span class="zj-tag-dot" style="--zj-tag-color:${tag.color}"></span><span class="zj-tag-name" title="${escapeHTML(tag.name)}">${escapeHTML(tag.name)}</span><span class="zj-tag-count">${this.docsForTag(tag.name).length}</span>`;
-      row.addEventListener("click", () => void this.loadTag(tag.id));
+      row.addEventListener("click", (event) => {
+        if (this.slideMode() && this.chain.length) this.markSlideClick(event, null);
+        void this.loadTag(tag.id);
+      });
       row.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -1492,7 +1540,7 @@ export class FinderApp {
       const cell = this.buildNotebookCell(ctx, nb, count);
       cell.classList.add("zj-nbcell--finder");
       list.appendChild(cell);
-      if (this.boxDocEnabled && !this.treeMode() && this.expandedColumnLevel < 0 && nb.id === this.activeNotebook) {
+      if (this.boxDocEnabled && this.columnMode() === "all" && this.expandedColumnLevel < 0 && nb.id === this.activeNotebook) {
         const branch = document.createElement("div");
         branch.className = "zj-focus-children zj-expand-children";
         const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
@@ -1504,7 +1552,7 @@ export class FinderApp {
     }
     col.appendChild(list);
     // 同栏展开的根文档沿用根文档排序和新建入口；笔记本管理仍可从右键进入。
-    col.appendChild(this.boxDocEnabled && !this.treeMode() && this.expandedColumnLevel < 0 && this.activeNotebook
+    col.appendChild(this.boxDocEnabled && this.columnMode() === "all" && this.expandedColumnLevel < 0 && this.activeNotebook
       ? this.buildRootDocsFooter() : this.buildNotebookFooter());
     return col;
   }
@@ -1626,6 +1674,10 @@ export class FinderApp {
         ${count === null ? "" : `<span class="zj-item-count">${count}</span>`}
       </span>`;
     el.addEventListener("click", (event) => {
+      // 三栏模式下笔记本栏在左栏时，点击会使三栏右移。
+      if (this.slideMode() && this.chain.length) {
+        this.markSlideClick(event, this.boxDocEnabled ? () => api.openDoc(this.app, nb.id) : null);
+      }
       if (this.boxDocEnabled) {
         const now = performance.now();
         if (itemClickAction(event.detail, now, nb.id, this.lastItemClick) === "open") {
@@ -1911,6 +1963,80 @@ export class FinderApp {
     col.appendChild(list);
     col.appendChild(this.buildActiveListFooter(this.treeFooterContext(ctx)));
     return col;
+  }
+
+  /**
+   * 三栏模式：上一级、当前级、下一级三栏位置与宽度固定，进出层级时内容整体平移。
+   * 第 -1 层是笔记本栏（标签浏览时为标签栏），更浅的层留空；当前项是叶子时下一级只留新建入口。
+   */
+  private buildSlideColumns(): HTMLElement[] {
+    return slideColumnLevels(this.chain.length).map((level, index) => {
+      const role = SLIDE_ROLES[index];
+      const col = this.buildSlideColumn(level);
+      col.classList.add("zj-slide-col", `zj-slide-col--${role}`);
+      col.dataset.widthRole = `slide-${role}`;
+      col.dataset.slideRole = role;
+      return col;
+    });
+  }
+
+  private buildSlideColumn(level: number): HTMLElement {
+    if (level === -1) return this.navigationSource === "tags" ? this.buildTagColumn() : this.buildNotebookColumn();
+    if (level < -1 || (level === 0 && this.navigationSource === "tags" && !this.activeTagId)) {
+      return this.buildBlankColumn();
+    }
+    const ctx = this.contextAtLevel(level);
+    if (!ctx) return this.buildBlankColumn();
+    const col = document.createElement("div");
+    col.className = "zj-col";
+    const list = document.createElement("div");
+    list.className = "zj-list";
+    // 滚动位置按列表本身记忆：同一列表从右栏滑到中栏、左栏时保持原位。
+    list.dataset.scrollKey = `__slide_${ctx.key}__`;
+    const parent = ctx.parentDoc;
+    const items = sortItems(ctx.virtual ? this.tagDocs : this.itemsOf(ctx), this.prefFor(ctx));
+    for (const item of items) list.appendChild(this.buildItem(ctx, item, level));
+    // 叶子文档的下一级、以及尚在读取的子列表都保持空白，只有真正为空的笔记本或标签才提示。
+    if (!items.length && !parent) list.innerHTML = `<div class="zj-empty">（空）</div>`;
+    if (!ctx.virtual) this.bindDropTarget(list, ctx, null);
+    col.appendChild(list);
+    col.appendChild(this.buildActiveListFooter(ctx));
+    return col;
+  }
+
+  private buildBlankColumn(): HTMLElement {
+    const col = document.createElement("div");
+    col.className = "zj-col zj-slide-blank";
+    col.innerHTML = `<div class="zj-list"></div><div class="zj-footer"></div>`;
+    return col;
+  }
+
+  /** 三栏模式点击了左栏或右栏的条目：记下位置，供平移后落到别处的第二击识别为双击。 */
+  private markSlideClick(event: MouseEvent, open: (() => void) | null): void {
+    this.slideClick = { at: performance.now(), x: event.clientX, y: event.clientY, open };
+  }
+
+  private onSlideClickCapture = (event: MouseEvent): void => {
+    const previous = this.slideClick;
+    if (!previous) return;
+    this.slideClick = null;
+    if (!isSlideDoubleClick(previous, performance.now(), event.clientX, event.clientY)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.lastItemClick = null;
+    previous.open?.();
+  };
+
+  /** 三栏模式进入某一父级时落在哪个子项。 */
+  private slideEntryItem(parentKey: string, items: DocItem[]): DocItem | undefined {
+    if (!this.slideMode()) return items[0];
+    return items[slideEntryIndex(items.map((item) => item.id), this.slideCursor.get(parentKey))];
+  }
+
+  /** 第 level 层条目的父级键：一级文档归笔记本（或标签），更深层归上一层文档。 */
+  private slideParentKey(level: number, item: DocItem): string | undefined {
+    if (level > 0) return this.chain[level - 1]?.id;
+    return this.navigationSource === "tags" ? `__tag_${this.activeTagId}__` : item.box;
   }
 
   /** 底部排序与新建作用于当前路径上最深的可见列表：展开的当前文档的子文档，否则是它的同级。 */
@@ -2244,6 +2370,9 @@ export class FinderApp {
         return;
       }
       this.lastItemClick = { id: item.id, at: now };
+      if (this.slideMode() && level !== this.chain.length - 1) {
+        this.markSlideClick(event, () => api.openDoc(this.app, item.id));
+      }
       this.markSelection(el);
       if (tree) void this.selectTreeItem(tree.trail, item);
       else void this.selectItem(level, item, false, !!options.treeDepth);
@@ -2295,7 +2424,7 @@ export class FinderApp {
         const ctx = this.contextAtLevel(0);
         return ctx ? sortItems(this.tagDocs, this.prefFor(ctx)) : this.tagDocs;
       }
-      if (this.finderMode() || this.treeMode()) {
+      if (this.singleNotebookRoots()) {
         const nb = this.shownNotebooks().find((item) => item.id === this.activeNotebook);
         if (!nb) return [];
         const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
@@ -2339,7 +2468,7 @@ export class FinderApp {
           : (current < 0 ? 0 : current + (e.key === "ArrowDown" ? 1 : -1));
         if (index >= 0 && index < tags.length && index !== current) void this.loadTag(tags[index].id);
       } else if (e.key === "ArrowRight") {
-        const first = this.displayedColumn(0)[0];
+        const first = this.slideEntryItem(`__tag_${this.activeTagId}__`, this.displayedColumn(0));
         if (first) void this.selectItem(0, first, true);
       }
       return;
@@ -2363,7 +2492,8 @@ export class FinderApp {
         const nb = shown.find((n) => n.id === this.activeNotebook) || shown[0];
         const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
         const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
-        if (items.length) void this.selectItem(0, items[0], true, this.expandedColumnLevel < 0);
+        const entry = this.slideEntryItem(nb.id, items);
+        if (entry) void this.selectItem(0, entry, true, this.expandedColumnLevel < 0);
       }
       return;
     }
@@ -2394,10 +2524,11 @@ export class FinderApp {
       }
       return;
     }
-    // ArrowRight：进入子级（选中第一个子文档）
-    const nextList = this.displayedColumn(this.chain.length);
-    if (nextList.length) {
-      void this.selectItem(this.chain.length, nextList[0], true, true);
+    // ArrowRight：进入子级（选中第一个子文档；三栏模式回到上次停留的子文档）
+    const tail = this.chain[this.chain.length - 1];
+    const entry = this.slideEntryItem(tail.id, this.displayedColumn(this.chain.length));
+    if (entry) {
+      void this.selectItem(this.chain.length, entry, true, true);
     }
   };
 
@@ -2500,8 +2631,10 @@ export class FinderApp {
     this.expandedColumnLevel = this.minimumDocumentLevel();
     this.collapseTreeForNewPlace();
     this.store.setLastNotebook(id);
-    if (this.finderMode() || this.treeMode() || this.boxDocEnabled) {
-      void this.fullRefresh(revealSelection);
+    // 三栏退回笔记本层时，一级文档已在手，先平移再后台核对，不等接口往返。
+    if (this.slideMode() && this.rootLists.has(id)) this.render(true);
+    if (this.singleNotebookRoots() || this.boxDocEnabled) {
+      void this.fullRefresh(revealSelection || this.slideMode());
     } else {
       this.render(revealSelection);
     }
@@ -2525,8 +2658,18 @@ export class FinderApp {
     this.cancelPendingSoftRefresh();
     this.loadSeq += 1;
     const seq = ++this.selectionSeq;
+    const slide = this.slideMode();
+    if (slide) {
+      const parentKey = this.slideParentKey(level, item);
+      if (parentKey) this.slideCursor.set(parentKey, item.id);
+      // 三栏平移后的左右两栏都应让当前路径可见。
+      revealSelection = true;
+    }
     this.chain = [...this.chain.slice(0, level), item];
     this.childLists = this.childLists.slice(0, level);
+    // 三栏的下一级先用读过的子文档占位，避免右栏先空后满。
+    const cachedChildren = slide && item.subFileCount > 0 ? this.treeChildren.get(item.id) : undefined;
+    if (cachedChildren) this.childLists[level] = cachedChildren;
     this.selectedHeadingId = null;
     this.expandedColumnLevel = nextExpandedColumnLevel(
       this.expandedColumnLevel,
@@ -2551,7 +2694,10 @@ export class FinderApp {
     try {
       const [children, headings, tagTrail] = await Promise.all([childrenPromise, headingsPromise, tagTrailPromise]);
       if (seq !== this.selectionSeq || this.destroyed) return;
-      if (item.subFileCount > 0) this.childLists[level] = children;
+      if (item.subFileCount > 0) {
+        this.childLists[level] = children;
+        this.treeChildren.set(item.id, children);
+      }
       if (this.store.data.settings.showHeadings) this.headingLists.set(item.id, headings);
       if (tagTrail) this.tagBaseTrail = tagTrail;
     } catch (err) {

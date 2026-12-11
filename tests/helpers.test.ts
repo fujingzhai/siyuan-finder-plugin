@@ -11,6 +11,7 @@ import {
   isEdgeJumpShortcut,
   isInfoShortcut,
   isSettingsShortcut,
+  isSlideDoubleClick,
   isSearchShortcut,
   isTagShortcut,
   layoutContainsCustomTab,
@@ -28,6 +29,8 @@ import {
   shouldCreatePanel,
   shouldReplaceExistingPanel,
   shouldRefreshForWs,
+  slideColumnLevels,
+  slideEntryIndex,
   toggleTreeOpenKeys,
   treePathKeys,
   validateDocTitle
@@ -122,6 +125,7 @@ test("column modes migrate the removed focus mode into the tree mode", () => {
   assert.equal(normalizeColumnMode("all"), "all");
   assert.equal(normalizeColumnMode("single"), "tree");
   assert.equal(normalizeColumnMode("tree"), "tree");
+  assert.equal(normalizeColumnMode("slide"), "slide");
   assert.equal(normalizeColumnMode("double"), "all");
   assert.equal(normalizeColumnMode("invalid"), "all");
 });
@@ -299,4 +303,25 @@ test("info shortcut accepts plain I only", () => {
   assert.equal(isInfoShortcut({ ...plain, shiftKey: true }), false);
   assert.equal(isInfoShortcut({ ...plain, repeat: true }), false);
   assert.equal(isInfoShortcut({ ...plain, isComposing: true }), false);
+});
+
+test("slide mode keeps the current level centered with one level on each side", () => {
+  assert.deepEqual(slideColumnLevels(0), [-2, -1, 0]);
+  assert.deepEqual(slideColumnLevels(1), [-1, 0, 1]);
+  assert.deepEqual(slideColumnLevels(4), [2, 3, 4]);
+});
+
+test("slide mode re-enters a level at the remembered child, else the first", () => {
+  assert.equal(slideEntryIndex([], "a"), -1);
+  assert.equal(slideEntryIndex(["a", "b", "c"]), 0);
+  assert.equal(slideEntryIndex(["a", "b", "c"], "c"), 2);
+  assert.equal(slideEntryIndex(["a", "b", "c"], "gone"), 0);
+});
+
+test("slide mode treats a second click on the same spot as a double click", () => {
+  const first = { at: 1000, x: 100, y: 200 };
+  assert.equal(isSlideDoubleClick(null, 1100, 100, 200), false);
+  assert.equal(isSlideDoubleClick(first, 1300, 103, 204), true);
+  assert.equal(isSlideDoubleClick(first, 1600, 100, 200), false);
+  assert.equal(isSlideDoubleClick(first, 1200, 140, 200), false);
 });

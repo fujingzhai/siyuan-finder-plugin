@@ -901,6 +901,47 @@
   pointer-events: none;
 }
 
+/*
+ * 树形行的悬停与高亮色块从本行缩进处开始：祖先引导线留在色块左侧、保持连贯，
+ * 父子两行同时高亮时也按各自层级错开，上下留一道细缝，不再叠成一整块。
+ */
+.zj .zj-list .zj-item.zj-item--tree-row:not(.zj-drop-into) {
+  background: transparent;
+}
+
+.zj-item--tree-row {
+  isolation: isolate;
+}
+
+.zj-item--tree-row::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 1px;
+  bottom: 1px;
+  right: 0;
+  left: calc(var(--zj-tree-level, 0) * 16px);
+  border-radius: var(--b3-border-radius);
+  pointer-events: none;
+}
+
+.zj-item--tree-row:hover::after {
+  background: var(--b3-list-hover);
+}
+
+.zj-item--tree-row.zj-item--active::after,
+.zj-item--tree-row.zj-item--selected::after {
+  background: var(--zj-highlight);
+}
+
+.zj-list:has(.zj-item--active) .zj-item--tree-row.zj-item--selected::after {
+  background: var(--zj-highlight-soft);
+}
+
+.zj-item--tree-row.zj-drop-into::after {
+  background: transparent;
+}
+
 .zj-tree-toggle {
   flex: 0 0 16px;
   width: 16px;

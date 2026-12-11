@@ -1982,13 +1982,27 @@ export class FinderApp {
     const roots = sortItems(ctx.virtual ? this.tagDocs : this.itemsOf(ctx), this.prefFor(ctx));
     if (!roots.length) list.innerHTML = `<div class="zj-empty">（空）</div>`;
     let deepest = 0;
+    // 当前路径的层级竖线：第 k 条从路径上第 k 层那一行之后开始着色，到第 k+1 层那一行为止。
+    const chainIds = this.chain.map((doc) => doc.id);
+    const openGuides = new Set<number>();
     const appendRows = (parentCtx: ColumnCtx, items: DocItem[], trail: DocItem[]) => {
       const depth = trail.length;
       for (const item of items) {
         const key = treeRowKey([...trail.map((doc) => doc.id), item.id]);
         const expanded = item.subFileCount > 0 && this.treeOpen.has(key);
         deepest = Math.max(deepest, depth);
-        list.appendChild(this.buildItem(parentCtx, item, depth, { tree: { trail, key, expanded } }));
+        const row = this.buildItem(parentCtx, item, depth, { tree: { trail, key, expanded } });
+        const guides = [...openGuides].filter((column) => column < depth);
+        if (guides.length) {
+          row.style.setProperty("--zj-path-guides", guides.map((column) =>
+            `linear-gradient(var(--zj-guide-active), var(--zj-guide-active)) ${column * TREE_INDENT + 7.5}px 0 / 1px 100% no-repeat`
+          ).join(", "));
+        }
+        if (depth < chainIds.length && key === treeRowKey(chainIds.slice(0, depth + 1))) {
+          openGuides.delete(depth - 1);
+          if (depth < chainIds.length - 1) openGuides.add(depth);
+        }
+        list.appendChild(row);
         const children = expanded ? this.treeChildren.get(item.id) : undefined;
         if (!children) continue;
         const childCtx: ColumnCtx = { key: item.id, box: item.box, parentDoc: item, title: item.title };

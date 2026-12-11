@@ -141,6 +141,13 @@ with playwright_page() as page:
     assert abs(tree_width(page) - base_width - 32) < 1.5
     passed.append("叶子只切换预览，宽度不变")
 
+    guides = page.evaluate("""mw:() => Object.fromEntries(["alpha", "deep", "deepLeaf", "deepOther", "a00"].map((id) =>
+      [id, document.querySelector(`.zj-tree-col .zj-item[data-id="${id}"]`).style.getPropertyValue("--zj-path-guides")]))""")
+    assert "7.5px" in guides["deep"] and "23.5px" not in guides["deep"], guides
+    assert "23.5px" in guides["deepLeaf"] and "7.5px" not in guides["deepLeaf"], guides
+    assert guides["alpha"] == guides["deepOther"] == guides["a00"] == "", guides
+    passed.append("当前路径的层级竖线着色，到下一层路径行为止")
+
     # 自动收起：点 Alpha 下方的 Beta，上方 31 行收起，靠滚动把 Beta 留在原处。
     row(page, "beta").scroll_into_view_if_needed()
     before = top(page, "beta")

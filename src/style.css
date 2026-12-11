@@ -846,6 +846,8 @@
  */
 .zj {
   --zj-highlight: color-mix(in srgb, var(--b3-theme-primary) 28%, transparent);
+  /* 当前路径上的层级竖线：在不加第二种底色的前提下标出来处。 */
+  --zj-guide-active: color-mix(in srgb, var(--b3-theme-primary) 62%, transparent);
 }
 
 .zj-item--active,
@@ -880,6 +882,11 @@
   border-left: 1px solid color-mix(in srgb, var(--b3-theme-on-surface-light) 28%, transparent);
 }
 
+/* 当前项就在这组缩进子项里时，连接父项的竖线随之着色，与树形模式的路径竖线一致。 */
+.zj-focus-children:has(.zj-item--active) {
+  border-left-color: var(--zj-guide-active);
+}
+
 .zj-item--tree-child {
   padding-left: calc(6px + var(--zj-tree-depth, 1) * 3px);
 }
@@ -898,7 +905,7 @@
   bottom: 0;
   left: 2px;
   width: calc(var(--zj-tree-level, 0) * 16px);
-  background: repeating-linear-gradient(to right,
+  background: var(--zj-path-guides, none), repeating-linear-gradient(to right,
     transparent 0 7.5px,
     color-mix(in srgb, var(--b3-theme-on-surface-light) 22%, transparent) 7.5px 8.5px,
     transparent 8.5px 16px);

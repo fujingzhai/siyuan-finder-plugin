@@ -23,6 +23,8 @@ import {
   normalizeColumnMode,
   normalizeSlideRatio,
   slideRatioFromWidths,
+  vimArrowKey,
+  isOpenShortcut,
   previewLoadDelay,
   previewFontScale,
   resizePair,
@@ -329,9 +331,9 @@ test("slide mode treats a second click on the same spot as a double click", () =
 });
 
 test("slide ratios keep four positive parts and fall back to the default", () => {
-  assert.deepEqual(normalizeSlideRatio(undefined), [2, 3, 3, 6]);
-  assert.deepEqual(normalizeSlideRatio([1, 2, 3]), [2, 3, 3, 6]);
-  assert.deepEqual(normalizeSlideRatio([1, 0, 3, 4]), [2, 3, 3, 6]);
+  assert.deepEqual(normalizeSlideRatio(undefined), [2, 3, 3, 8]);
+  assert.deepEqual(normalizeSlideRatio([1, 2, 3]), [2, 3, 3, 8]);
+  assert.deepEqual(normalizeSlideRatio([1, 0, 3, 4]), [2, 3, 3, 8]);
   assert.deepEqual(normalizeSlideRatio([1.26, "3", 40, 0.1]), [1.3, 3, 20, 0.5]);
 });
 
@@ -339,4 +341,20 @@ test("dragged widths become a ratio on the previous number of units", () => {
   assert.deepEqual(slideRatioFromWidths([200, 300, 300, 600], [2, 3, 3, 6]), [2, 3, 3, 6]);
   assert.deepEqual(slideRatioFromWidths([200, 340, 260, 600], [2, 3, 3, 6]), [2, 3.4, 2.6, 6]);
   assert.deepEqual(slideRatioFromWidths([0, 0, 0, 0], [1, 2, 2, 4]), [1, 2, 2, 4]);
+});
+
+test("h/j/k/l map to arrows only without modifiers; Enter opens", () => {
+  const key = (k: string, extra: Record<string, boolean> = {}) => ({
+    key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, isComposing: false, ...extra
+  });
+  assert.equal(vimArrowKey(key("h")), "ArrowLeft");
+  assert.equal(vimArrowKey(key("j")), "ArrowDown");
+  assert.equal(vimArrowKey(key("k")), "ArrowUp");
+  assert.equal(vimArrowKey(key("l")), "ArrowRight");
+  assert.equal(vimArrowKey(key("j", { metaKey: true })), null);
+  assert.equal(vimArrowKey(key("J", { shiftKey: true })), null);
+  assert.equal(vimArrowKey(key("s")), null);
+  assert.equal(isOpenShortcut(key("Enter")), true);
+  assert.equal(isOpenShortcut(key("Enter", { shiftKey: true })), false);
+  assert.equal(isOpenShortcut(key("Enter", { isComposing: true })), false);
 });

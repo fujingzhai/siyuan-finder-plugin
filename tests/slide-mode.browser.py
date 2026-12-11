@@ -131,8 +131,8 @@ with playwright_page() as page:
     assert page.locator(".zj-slide-col--current .zj-nbcell--current").count() == 1
     assert page.locator(".zj-preview.zj-preview--empty").count() == 1
     base = geometry(page)
-    assert all(abs(a - b) <= 0.1 for a, b in zip(ratio_of([w for _, w in base]), [2, 3, 3, 6])), base
-    passed.append("笔记本层：左栏为工作空间、中栏笔记本实色高亮、右栏一级文档；四栏按 2:3:3:6 分配")
+    assert all(abs(a - b) <= 0.1 for a, b in zip(ratio_of([w for _, w in base]), [2, 3, 3, 8])), base
+    passed.append("笔记本层：左栏为工作空间、中栏笔记本高亮、右栏一级文档；四栏按 2:3:3:8 分配")
 
     item(page, "child", "alpha").click()
     wait_active(page, "alpha")
@@ -228,6 +228,19 @@ with playwright_page() as page:
     wait_active(page, "betaChild")
     passed.append("方向键：所在窗口聚焦时无需先点面板，其他面板聚焦时不接管")
 
+    page.keyboard.press("h")
+    wait_active(page, "beta")
+    page.keyboard.press("k")
+    wait_active(page, "alpha")
+    page.keyboard.press("l")
+    wait_active(page, "deep")
+    page.keyboard.press("j")
+    wait_active(page, "a00")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    assert page.evaluate("mw:() => window.opened") == ["a00"], page.evaluate("mw:() => window.opened")
+    passed.append("h/j/k/l 与方向键一致，回车打开当前文档")
+
     # 拖动分界线改写比例：当前级与下一级之间右移 60px。
     handle = page.locator(".zj-col-resizer").nth(1).bounding_box()
     x, y = handle["x"] + handle["width"] / 2, handle["y"] + 200
@@ -238,11 +251,11 @@ with playwright_page() as page:
     page.mouse.up()
     page.wait_for_timeout(100)
     ratio = settings_ratio(page)
-    assert ratio[0] == 2 and ratio[3] == 6 and ratio[1] > 3 and ratio[2] < 3 and abs(ratio[1] + ratio[2] - 6) < 0.15, ratio
+    assert ratio[0] == 2 and ratio[3] == 8 and ratio[1] > 3 and ratio[2] < 3 and abs(ratio[1] + ratio[2] - 6) < 0.15, ratio
     widths = [w for _, w in geometry(page)]
     assert all(abs(a - b) <= 0.15 for a, b in zip(ratio_of(widths), ratio)), (widths, ratio)
     page.locator(".zj-col-resizer").nth(1).dblclick()
-    assert settings_ratio(page) == [2, 3, 3, 6]
+    assert settings_ratio(page) == [2, 3, 3, 8]
     passed.append("拖动分界线改写四栏比例，双击恢复默认")
 
 print("PASS:", "；".join(passed))

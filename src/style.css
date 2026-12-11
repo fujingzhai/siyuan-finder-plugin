@@ -740,9 +740,16 @@
 }
 
 /*
- * 选中高亮分两级：当前项（正在预览、方向键所在）用思源主色实底，一眼可见；
- * 来处（祖先路径、已进入的笔记本或标签）用同色系中等浅底，层次分明而不抢当前项。
+ * 选中高亮：当前项与来处同一亮度，层次由所在栏位交代；
+ * 只有来处与当前项挤在同一列表里（树形模式、展开模式的缩进子项）时，来处退为浅一级。
  */
+.zj {
+  --zj-highlight: color-mix(in srgb, var(--b3-theme-primary) 28%, transparent);
+  --zj-highlight-soft: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
+}
+
+.zj-item--active,
+.zj-item--active:hover,
 .zj-item--selected,
 .zj-item--selected:hover,
 .zj-nbcell--active .zj-nbrow,
@@ -750,31 +757,12 @@
 .zj-tag-row--active,
 .zj-tag-row--active:hover,
 .zj-slide-root {
-  background: color-mix(in srgb, var(--b3-theme-primary) 16%, transparent);
-  color: color-mix(in srgb, var(--b3-theme-primary) 78%, var(--b3-theme-on-background));
+  background: var(--zj-highlight);
+  color: var(--b3-theme-on-background);
 }
 
-.zj-item--active,
-.zj-item--active:hover,
-.zj-nbcell--current .zj-nbrow,
-.zj-nbcell--current:hover .zj-nbrow,
-.zj-tag-row--current,
-.zj-tag-row--current:hover {
-  background: var(--b3-theme-primary);
-  color: var(--b3-theme-on-primary);
-}
-
-.zj-item--active .zj-item-sub,
-.zj-item--active .zj-item-count,
-.zj-item--active .zj-tree-toggle,
-.zj-nbcell--current .zj-item-count,
-.zj-tag-row--current .zj-tag-count {
-  color: color-mix(in srgb, var(--b3-theme-on-primary) 80%, transparent);
-}
-
-.zj-item--active .zj-tag-dot,
-.zj-tag-row--current .zj-tag-dot {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--b3-theme-on-primary) 85%, transparent);
+.zj-list:has(.zj-item--active) .zj-item--selected {
+  background: var(--zj-highlight-soft);
 }
 
 .zj-item--dragging {

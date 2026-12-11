@@ -19,6 +19,7 @@ import {
   itemClickAction,
   isEdgeJumpShortcut,
   isInfoShortcut,
+  isOpenShortcut,
   isSearchShortcut,
   isSettingsShortcut,
   isSlideDoubleClick,
@@ -37,7 +38,8 @@ import {
   toggleTreeOpenKeys,
   treePathKeys,
   treeRowKey,
-  validateDocTitle
+  validateDocTitle,
+  vimArrowKey
 } from "./helpers";
 import type { ColumnMode } from "./helpers";
 
@@ -2057,11 +2059,13 @@ export class FinderApp {
     return col;
   }
 
-  /** 思源左上角显示的就是工作空间目录名；读不到时用通称。 */
+  /** 与思源左上角同一取法：工作空间目录名，读不到时用思源的本地化通称。 */
   private workspaceName(): string {
-    const siyuan = (window as unknown as { siyuan?: { config?: { system?: { workspaceDir?: string } } } }).siyuan;
+    const siyuan = (window as unknown as {
+      siyuan?: { config?: { system?: { workspaceDir?: string } }; languages?: { workspace?: string } };
+    }).siyuan;
     const dir = siyuan?.config?.system?.workspaceDir || "";
-    return dir.split(/[\\/]/).filter(Boolean).pop() || "工作空间";
+    return dir.split(/[\\/]/).filter(Boolean).pop() || siyuan?.languages?.workspace || "工作空间";
   }
 
   private buildBlankColumn(): HTMLElement {
@@ -2508,8 +2512,8 @@ export class FinderApp {
    * 面板局部方向键导航：↑↓逐条移动，←→跨层级；
    * macOS 的 ⌘↑/⌘↓、Windows/Linux 的 Ctrl+↑/Ctrl+↓ 跳到当前栏首尾。
    */
-  private onKeyDown = (e: KeyboardEvent): void => {
-    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  private onKeyDown = (e: KeyboardEvent, key: string = e.key): void => {
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(key)) return;
     const target = e.target as HTMLElement;
     if (target.isContentEditable || target.closest("input, textarea, select, [contenteditable=true]")) return;
     const edgeJump = isEdgeJumpShortcut(e, navigator.platform);
@@ -2519,15 +2523,15 @@ export class FinderApp {
     e.stopPropagation();
 
     if (this.navigationSource === "tags" && this.chain.length === 0) {
-      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (key === "ArrowUp" || key === "ArrowDown") {
         const tags = this.documentTags;
         if (!tags.length) return;
         const current = tags.findIndex((tag) => tag.id === this.activeTagId);
         const index = edgeJump
-          ? (e.key === "ArrowDown" ? tags.length - 1 : 0)
-          : (current < 0 ? 0 : current + (e.key === "ArrowDown" ? 1 : -1));
+          ? (key === "ArrowDown" ? tags.length - 1 : 0)
+          : (current < 0 ? 0 : current + (key === "ArrowDown" ? 1 : -1));
         if (index >= 0 && index < tags.length && index !== current) void this.loadTag(tags[index].id);
-      } else if (e.key === "ArrowRight") {
+      } else if (key === "ArrowRight") {
         const first = this.slideEntryItem(`__tag_${this.activeTagId}__`, this.displayedColumn(0));
         if (first) void this.selectItem(0, first, true);
       }
@@ -2538,17 +2542,17 @@ export class FinderApp {
     if (this.chain.length === 0) {
       const shown = sortNotebooks(this.shownNotebooks(), this.store.sortPref(NOTEBOOKS_KEY));
       if (!shown.length) return;
-      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (key === "ArrowUp" || key === "ArrowDown") {
         const cur = shown.findIndex((n) => n.id === this.activeNotebook);
         const idx = edgeJump
-          ? (e.key === "ArrowDown" ? shown.length - 1 : 0)
-          : (cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1));
+          ? (key === "ArrowDown" ? shown.length - 1 : 0)
+          : (cur < 0 ? 0 : cur + (key === "ArrowDown" ? 1 : -1));
         if (idx < 0 || idx >= shown.length) return;
         if (idx === cur) return;
         this.locateNotebook(shown[idx].id, true);
         return;
       }
-      if (e.key === "ArrowRight") {
+      if (key === "ArrowRight") {
         const nb = shown.find((n) => n.id === this.activeNotebook) || shown[0];
         const ctx: ColumnCtx = { key: nb.id, box: nb.id, parentDoc: null, title: nb.name };
         const items = sortItems(this.rootLists.get(nb.id) || [], this.prefFor(ctx));
@@ -2559,20 +2563,20 @@ export class FinderApp {
     }
 
     const level = this.chain.length - 1;
-    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    if (key === "ArrowUp" || key === "ArrowDown") {
       const list = this.displayedColumn(level);
       if (!list.length) return;
       const selected = this.chain[level];
       const cur = selected ? list.findIndex((d) => d.id === selected.id) : -1;
       const idx = edgeJump
-        ? (e.key === "ArrowDown" ? list.length - 1 : 0)
-        : (cur < 0 ? 0 : cur + (e.key === "ArrowDown" ? 1 : -1));
+        ? (key === "ArrowDown" ? list.length - 1 : 0)
+        : (cur < 0 ? 0 : cur + (key === "ArrowDown" ? 1 : -1));
       if (idx < 0 || idx >= list.length) return;
       if (idx === cur) return;
       void this.selectItem(level, list[idx], true, this.expandedColumnLevel < 0);
       return;
     }
-    if (e.key === "ArrowLeft") {
+    if (key === "ArrowLeft") {
       if (this.chain.length > 1) {
         void this.selectItem(this.chain.length - 2, this.chain[this.chain.length - 2], true);
       } else if (this.chain.length === 1) {
@@ -2610,15 +2614,28 @@ export class FinderApp {
     return !wnd || wnd.classList.contains("layout__wnd--active");
   }
 
-  /** 单键 S/F/T/I 仅在可见访达页签的非编辑状态生效；方向键另按思源的面板焦点判断。 */
+  /** 单键 S/F/T/I 仅在可见访达页签的非编辑状态生效；方向键、h/j/k/l 与回车另按思源的面板焦点判断。 */
   private onPanelShortcutKeyDown = (event: KeyboardEvent): void => {
-    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+    const arrow = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)
+      ? event.key
+      : vimArrowKey(event);
+    if (arrow) {
       if (!this.arrowNavigationReady(event)) return;
-      this.onKeyDown(event);
+      this.onKeyDown(event, arrow);
       // 接管后把焦点交给面板，此后的按键与焦点样式都落在访达上。
       if (event.defaultPrevented && !this.root.contains(document.activeElement)) {
         this.root.focus({ preventScroll: true });
       }
+      return;
+    }
+    if (isOpenShortcut(event)) {
+      // 焦点停在面板里的按钮上时，回车仍按按钮处理。
+      if (!this.arrowNavigationReady(event) || (event.target as Element).closest?.("button, a, [role=button]")) return;
+      const doc = this.currentDocument();
+      if (!doc) return;
+      event.preventDefault();
+      event.stopPropagation();
+      api.openDoc(this.app, doc.id);
       return;
     }
     const bounds = this.root.getBoundingClientRect();

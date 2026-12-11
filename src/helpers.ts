@@ -135,8 +135,11 @@ export function slideEntryIndex(ids: string[], remembered?: string): number {
   return index >= 0 ? index : 0;
 }
 
-/** Yazi 模式上一级、当前级、下一级与预览的默认宽度比：当前级与下一级等宽，平移时标题截断不变。 */
-export const DEFAULT_SLIDE_RATIO = [2, 3, 3, 6];
+/**
+ * Yazi 模式上一级、当前级、下一级与预览的默认宽度比：预览占一半；
+ * 当前级与下一级等宽，平移时标题截断不变；上一级只提示来处，最窄。
+ */
+export const DEFAULT_SLIDE_RATIO = [2, 3, 3, 8];
 
 const roundTenth = (value: number): number => Math.round(value * 10) / 10;
 
@@ -371,6 +374,25 @@ export function isTagShortcut(event: PlainPanelShortcutEvent): boolean {
 /** 面板内的信息区开合入口；I 取 Information，编辑状态仍由调用方排除。 */
 export function isInfoShortcut(event: PlainPanelShortcutEvent): boolean {
   return event.key.toLowerCase() === "i"
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.altKey
+    && !event.shiftKey
+    && !event.repeat
+    && !event.isComposing;
+}
+
+const VIM_ARROWS: Record<string, string> = { h: "ArrowLeft", j: "ArrowDown", k: "ArrowUp", l: "ArrowRight" };
+
+/** h/j/k/l 等同于左下上右；带任何修饰键时不接管，留给思源与系统。 */
+export function vimArrowKey(event: PlainPanelShortcutEvent): string | null {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return null;
+  return VIM_ARROWS[event.key] || null;
+}
+
+/** 回车在编辑器中打开当前文档，相当于双击。 */
+export function isOpenShortcut(event: PlainPanelShortcutEvent): boolean {
+  return event.key === "Enter"
     && !event.metaKey
     && !event.ctrlKey
     && !event.altKey

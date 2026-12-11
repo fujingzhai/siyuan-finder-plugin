@@ -15,7 +15,8 @@ MOCK = '''mw:() => {
     const id = `${prefix}${String(i).padStart(2, '0')}`;
     return doc(id, id, `${parentPath}${id}.sy`, 0);
   });
-  const alpha = doc('alpha', 'Alpha', '/alpha.sy', 8);
+  const alpha = doc('alpha', 'Alpha', '/alpha.sy', 9);
+  const longdoc = doc('20261211000000-longdoc', 'Long', '/alpha/20261211000000-longdoc.sy', 0);
   const outlined = doc('20261211000000-outline', 'Outlined', '/alpha/20261211000000-outline.sy', 0);
   const blocks = {
     [outlined.id]: [
@@ -23,14 +24,16 @@ MOCK = '''mw:() => {
       { id: 'p1', type: 'p' },
       { id: 'h11', type: 'h', subType: 'h2', content: '第一节' },
       { id: 'h2', type: 'h', subType: 'h1', content: '第二章' }
-    ]
+    ],
+    [longdoc.id]: Array.from({ length: 60 }, (_, i) => ({ id: `lh${i}`, type: 'h', subType: 'h2', content: `第${i + 1}节` }))
   };
+  const backlinks = Array.from({ length: 25 }, (_, i) => ({ id: `bl${i}`, name: `Backlink ${i}`, hPath: '' }));
   const beta = doc('beta', 'Beta', '/beta.sy', 1);
   const deep = doc('deep', 'Deep', '/alpha/deep.sy', 2);
   const lists = {
     'nb2:/': [doc('other', 'Other notebook doc', '/other.sy', 0)],
     '/': [alpha, beta, ...leaves('root', '/', 12)],
-    [alpha.path]: [deep, ...leaves('a', '/alpha/', 6), outlined],
+    [alpha.path]: [deep, ...leaves('a', '/alpha/', 6), outlined, longdoc],
     [deep.path]: [doc('deepLeaf', 'Deep leaf', '/alpha/deep/deepLeaf.sy', 0), doc('deepOther', 'Deep other', '/alpha/deep/deepOther.sy', 0)],
     [beta.path]: [doc('betaChild', 'Beta child', '/beta/betaChild.sy', 0)]
   };
@@ -57,7 +60,7 @@ MOCK = '''mw:() => {
         '/api/filetree/listDocsByPath': { files: lists[`${data.notebook}:${data.path}`] || lists[data.path] || [] },
         '/api/block/getDocInfo': { ial: {} },
         '/api/block/getChildBlocks': blocks[data.id] || [],
-        '/api/ref/getBacklink2': {},
+        '/api/ref/getBacklink2': data.id === longdoc.id ? { backlinks, linkRefsCount: 25, mentionsCount: 0 } : {},
         '/api/system/getConf': {},
         '/api/graph/getLocalGraph': {}
       };
@@ -176,6 +179,12 @@ with playwright_page() as page:
     wait_active(page, "20261211000000-outline")
     page.locator(".zj-slide-doc-outline .zj-heading-item").nth(2).wait_for()
     assert page.locator(".zj-slide-doc-outline .zj-heading-item").count() == 3
+    page.locator(".zj-slide-doc .zj-meta-row").first.wait_for()
+    small = page.evaluate("""mw:() => {
+      const info = document.querySelector('.zj-slide-doc-info');
+      return [info.getBoundingClientRect().height, info.scrollHeight, document.querySelector('.zj-slide-doc-body').getBoundingClientRect().height];
+    }""")
+    assert abs(small[0] - small[1]) < 2 and small[0] < small[2] * 0.3, small
     assert geometry(page) == base
     press(page, "l")
     page.locator('.zj-heading-item--active[data-heading-id="h1"]').wait_for()
@@ -190,6 +199,41 @@ with playwright_page() as page:
     press(page, "h")
     page.wait_for_function("() => !document.querySelector('.zj-heading-item--active')")
     passed.append("有标题的叶子文档：第三栏显示大纲与信息；l 进入大纲、j/k 移动并限定预览、h 退回，再进入回到上次的标题")
+
+    # 长大纲不得挤压信息区：信息按内容收缩，最多占一半；拖动分界改变上限，双击恢复。
+    item(page, "current", "20261211000000-longdoc").click()
+    wait_active(page, "20261211000000-longdoc")
+    page.locator(".zj-slide-doc .zj-backlink").nth(24).wait_for()
+    page.wait_for_timeout(200)
+    info_box = lambda: page.evaluate("""mw:() => {
+      const body = document.querySelector('.zj-slide-doc-body').getBoundingClientRect().height;
+      const info = document.querySelector('.zj-slide-doc-info');
+      return { body, height: info.getBoundingClientRect().height, natural: info.scrollHeight };
+    }""")
+    box = info_box()
+    assert box["natural"] > box["body"] * 0.85, box
+    assert abs(box["height"] - box["body"] * 0.5) < 3, box
+    handle = page.locator(".zj-slide-doc-resizer").bounding_box()
+    hx, hy = handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
+    page.mouse.move(hx, hy)
+    page.mouse.down()
+    page.mouse.move(hx, hy - 40)
+    page.mouse.move(hx, hy - 80)
+    page.mouse.up()
+    page.wait_for_timeout(100)
+    grown = info_box()
+    assert abs(grown["height"] - box["height"] - 80) < 4, (box, grown)
+    share = page.evaluate("mw:() => [...window.finderPlugin.apps][0].store.data.state.slideInfoShare")
+    assert abs(share - grown["height"] / grown["body"]) < 0.01, share
+    page.locator(".zj-slide-doc-resizer").dblclick()
+    page.wait_for_timeout(100)
+    assert abs(info_box()["height"] - box["body"] * 0.5) < 3
+    assert page.evaluate("mw:() => [...window.finderPlugin.apps][0].store.data.state.slideInfoShare") is None
+    passed.append("长大纲不挤压信息区；大纲与信息的分界可拖动并记忆，双击恢复默认")
+
+    item(page, "current", "20261211000000-outline").click()
+    wait_active(page, "20261211000000-outline")
+    page.wait_for_timeout(600)
 
     item(page, "current", "deep").click()
     wait_active(page, "deep")

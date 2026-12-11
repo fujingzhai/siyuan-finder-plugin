@@ -581,6 +581,7 @@ export class FinderApp {
   private render(revealSelection = false): void {
     if (this.destroyed) return;
     this.root.classList.toggle("zj--headings-enabled", this.store.data.settings.showHeadings);
+    this.applySlideInfoShare();
     this.root.querySelectorAll<HTMLElement>("[data-scroll-key]").forEach((el) => {
       this.columnScrollTops.set(el.dataset.scrollKey!, el.scrollTop);
     });
@@ -2052,7 +2053,7 @@ export class FinderApp {
   }
 
   /**
-   * 「本文」栏：叶子文档没有下一级文档，第三栏就显示文档内部的下一级——标题大纲，下方是文档信息。
+   * 叶子文档的第三栏：没有下一级文档，第三栏就显示文档内部的下一级——标题大纲，下方是文档信息。
    * 与子文档列表刻意区分：不画右侧分界、与预览连成一体，标题行不带文档图标。
    * 信息区节点从预览面板整体移来（渲染后由 placePreviewInfo 挂入），预览因此整栏显示正文。
    */
@@ -2062,16 +2063,20 @@ export class FinderApp {
     const headings = this.headingLists.get(doc.id) || [];
     const body = document.createElement("div");
     body.className = "zj-slide-doc-body";
-    if (headings.length) {
-      const outline = document.createElement("section");
-      outline.className = "zj-slide-doc-outline";
-      outline.appendChild(this.buildHeadingColumn(doc, headings));
-      body.appendChild(outline);
-    }
     const info = document.createElement("section");
     info.className = "zj-slide-doc-info";
     info.dataset.scrollKey = "__slide_doc_info__";
     info.innerHTML = `<div class="zj-slide-doc-info-host"></div>`;
+    if (headings.length) {
+      const outline = document.createElement("section");
+      outline.className = "zj-slide-doc-outline";
+      outline.appendChild(this.buildHeadingColumn(doc, headings));
+      const handle = document.createElement("div");
+      handle.className = "zj-slide-doc-resizer";
+      handle.title = "拖动调整大纲与信息的比例；双击恢复默认";
+      this.bindSlideInfoResizer(handle, body, info);
+      body.append(outline, handle);
+    }
     body.appendChild(info);
     col.appendChild(body);
     if (!ctx.virtual) this.bindDropTarget(body, ctx, null);
@@ -2092,7 +2097,58 @@ export class FinderApp {
     return col;
   }
 
-  /** 信息区节点在预览底部与「本文」栏之间搬移；同一节点复用，内容、关系图与滚动都不重建。 */
+  private applySlideInfoShare(): void {
+    this.root.style.setProperty("--zj-slide-info-share", String(this.store.data.state.slideInfoShare ?? 0.5));
+  }
+
+  /**
+   * 大纲与信息之间的分界：信息区按内容自然收缩，拖动设定的是它最多能占的比例，
+   * 因此拖动范围不超过信息的实际内容，信息少的文档不会被拉出空白。
+   */
+  private bindSlideInfoResizer(handle: HTMLElement, body: HTMLElement, info: HTMLElement): void {
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const bodyHeight = body.getBoundingClientRect().height;
+      const natural = info.scrollHeight;
+      const start = info.getBoundingClientRect().height;
+      const startY = event.clientY;
+      const min = Math.min(natural, bodyHeight * 0.15);
+      const max = Math.min(natural, bodyHeight * 0.85);
+      const move = (moveEvent: PointerEvent) => {
+        const next = Math.min(max, Math.max(min, start - (moveEvent.clientY - startY)));
+        info.style.maxHeight = `${Math.round(next)}px`;
+      };
+      const finish = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("blur", finish);
+        const height = info.getBoundingClientRect().height;
+        info.style.removeProperty("max-height");
+        this.root.classList.remove("zj--resizing-rows");
+        if (bodyHeight > 0 && Math.abs(height - start) >= 1) this.store.setSlideInfoShare(height / bodyHeight);
+        this.applySlideInfoShare();
+        this.endWidthResize();
+      };
+      this.beginWidthResize(finish);
+      this.root.classList.add("zj--resizing-rows");
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", finish, { once: true });
+      window.addEventListener("pointercancel", finish, { once: true });
+      window.addEventListener("blur", finish, { once: true });
+    });
+    handle.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.resizeCleanup?.();
+      this.store.setSlideInfoShare(undefined);
+      this.applySlideInfoShare();
+    });
+  }
+
+  /** 信息区节点在预览底部与叶子文档的第三栏之间搬移；同一节点复用，内容、关系图与滚动都不重建。 */
   private placePreviewInfo(): void {
     const info = this.previewInfoEl;
     const panel = this.previewPanel;
@@ -2160,7 +2216,7 @@ export class FinderApp {
   };
 
   /**
-   * 「本文」栏的大纲是最底一层：→ 进入大纲（回到上次停留的标题），↑↓ 在可见标题间移动，
+   * 叶子文档第三栏的大纲是最底一层：→ 进入大纲（回到上次停留的标题），↑↓ 在可见标题间移动，
    * ← 退回文档并恢复整篇预览；在大纲内三栏不再平移。返回 true 表示已处理。
    */
   private slideOutlineKey(key: string, edgeJump: boolean): boolean {

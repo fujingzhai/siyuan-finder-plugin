@@ -586,8 +586,9 @@
   flex-direction: column;
 }
 
+/* 大纲只占信息区之外的剩余空间并自行滚动，再长也不会挤压信息区。 */
 .zj-slide-doc-outline {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 96px;
   display: flex;
   flex-direction: column;
@@ -604,12 +605,42 @@
   padding-top: 4px;
 }
 
-/* 有大纲时信息贴底、最多占一半；没有大纲时信息从顶部铺开，不留空白。 */
+/* 有大纲时信息贴底、按内容收缩，最多占设定比例（默认一半）；没有大纲时信息从顶部铺开，不留空白。 */
 .zj-slide-doc-info {
-  flex: 0 1 auto;
-  max-height: 55%;
+  flex: 0 0 auto;
+  max-height: calc(var(--zj-slide-info-share, 0.5) * 100%);
   overflow-y: auto;
-  border-top: 1px solid var(--b3-border-color);
+}
+
+/* 大纲与信息之间的分界：平时是一道细线，悬停或拖动时加深，与分栏线一致。 */
+.zj-slide-doc-resizer {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 7px;
+  margin: -3px 0;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.zj-slide-doc-resizer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 1px;
+  background: var(--b3-border-color);
+  transition: background-color 0.12s ease;
+}
+
+.zj-slide-doc-resizer:hover::after,
+.zj--resizing-rows .zj-slide-doc-resizer::after {
+  background: color-mix(in srgb, var(--b3-theme-primary) 58%, var(--b3-border-color));
+}
+
+.zj--resizing.zj--resizing-rows,
+.zj--resizing.zj--resizing-rows * {
+  cursor: row-resize !important;
 }
 
 .zj-slide-doc-info:only-child {

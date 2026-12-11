@@ -89,6 +89,8 @@ export interface StoreData {
     lastNotebook?: string;
     /** 预览下方的信息面板是否收起；分界线中央的按钮始终保留用于恢复。 */
     infoCollapsed?: boolean;
+    /** Yazi 模式叶子文档第三栏中，信息区最多占的高度比例；未设置时为一半。 */
+    slideInfoShare?: number;
     /** 用户拖动后的栏宽偏好；key 区分模式、层级和栏位角色。 */
     columnWidths?: Record<string, number>;
   };

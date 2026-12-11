@@ -153,6 +153,12 @@ export class Store {
     this.save();
   }
 
+  setSlideInfoShare(share?: number): void {
+    if (share === undefined) delete this.data.state.slideInfoShare;
+    else this.data.state.slideInfoShare = Math.round(Math.min(0.85, Math.max(0.15, share)) * 1000) / 1000;
+    this.save();
+  }
+
   columnWidth(key: string): number | undefined {
     const value = this.data.state.columnWidths?.[key];
     return typeof value === "number" && Number.isFinite(value) ? value : undefined;

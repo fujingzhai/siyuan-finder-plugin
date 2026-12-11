@@ -134,7 +134,7 @@ with playwright_page() as page:
     assert abs(tree_width(page) - base_width - 32) < 1.5
     assert "zj-item--selected" in row(page, "alpha").get_attribute("class")
     assert page.evaluate("mw:() => document.querySelector('.zj-preview').style.flexBasis") == ""
-    passed.append("孙层同样原地展开，祖先保留浅色高亮，预览不残留旧宽度")
+    passed.append("孙层同样原地展开，祖先仍标记为来处，预览不残留旧宽度")
 
     row(page, "deepLeaf").click()
     wait_preview(page, "deepLeaf")

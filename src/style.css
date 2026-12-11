@@ -840,12 +840,12 @@
 }
 
 /*
- * 选中高亮：当前项与来处同一亮度，层次由所在栏位交代；
- * 只有来处与当前项挤在同一列表里（树形模式、展开模式的缩进子项）时，来处退为浅一级。
+ * 选中高亮只有一种颜色：当前项与其他栏里的来处同色，层次由所在栏位交代；
+ * 来处与当前项同在一个列表时（树形模式、展开模式的缩进子项）只高亮当前项，
+ * 来处由展开的层级体现，避免深浅两种底色并列。
  */
 .zj {
   --zj-highlight: color-mix(in srgb, var(--b3-theme-primary) 28%, transparent);
-  --zj-highlight-soft: color-mix(in srgb, var(--b3-theme-primary) 12%, transparent);
 }
 
 .zj-item--active,
@@ -862,7 +862,11 @@
 }
 
 .zj-list:has(.zj-item--active) .zj-item--selected {
-  background: var(--zj-highlight-soft);
+  background: transparent;
+}
+
+.zj-list:has(.zj-item--active) .zj-item--selected:hover {
+  background: var(--b3-list-hover);
 }
 
 .zj-item--dragging {
@@ -903,7 +907,7 @@
 
 /*
  * 树形行的悬停与高亮色块从本行缩进处开始：祖先引导线留在色块左侧、保持连贯，
- * 父子两行同时高亮时也按各自层级错开，上下留一道细缝，不再叠成一整块。
+ * 上下留一道细缝。
  */
 .zj .zj-list .zj-item.zj-item--tree-row:not(.zj-drop-into) {
   background: transparent;
@@ -935,7 +939,11 @@
 }
 
 .zj-list:has(.zj-item--active) .zj-item--tree-row.zj-item--selected::after {
-  background: var(--zj-highlight-soft);
+  background: transparent;
+}
+
+.zj-list:has(.zj-item--active) .zj-item--tree-row.zj-item--selected:hover::after {
+  background: var(--b3-list-hover);
 }
 
 .zj-item--tree-row.zj-drop-into::after {
